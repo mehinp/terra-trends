@@ -27,3 +27,5 @@ python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 uvicorn api:app --app-dir train_inference_scripts --port 8000
 ```
+
+The last command starts a local API at http://localhost:8000 (`POST /analysis/predict`).
