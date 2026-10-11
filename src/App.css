@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+.county-label {
+  pointer-events: none !important;
+  font-size: 9pt;
+  opacity: 0.5;
+}
+
+.county-label-inner {
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
