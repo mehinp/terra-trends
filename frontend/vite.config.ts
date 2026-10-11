@@ -77,9 +77,9 @@ function businessesApiPlugin(): Plugin {
 // ---------------------------------------------------------------------------
 
 const ANALYSIS_DATA_FILES: [string, string][] = [
-    [path.resolve(__dirname, "analysis/data/merged_data_v2.csv"),                    "merged_data_v2.csv"],
-    [path.resolve(__dirname, "analysis/data/qcew_long.csv"),                         "qcew_long.csv"],
-    [path.resolve(__dirname, "analysis/train_inference_scripts/static_forecasts.csv"), "static_forecasts.csv"],
+    [path.resolve(__dirname, "../analysis/data/merged_data_v2.csv"),                    "merged_data_v2.csv"],
+    [path.resolve(__dirname, "../analysis/data/qcew_long.csv"),                         "qcew_long.csv"],
+    [path.resolve(__dirname, "../analysis/train_inference_scripts/static_forecasts.csv"), "static_forecasts.csv"],
 ];
 
 function createAnalysisDataMiddleware(): Connect.NextHandleFunction {
