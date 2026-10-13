@@ -1,6 +1,6 @@
 """
 LSTM FORECASTER
-Matches the corrected lstm_trainer_v2.py.
+Uses the shared architecture defined in terra_trends.model.
 
 Changes vs original:
   1. Applies per-sector winsorization at inference time (same p2/p98 bounds
@@ -21,7 +21,7 @@ Changes vs original:
 """
 
 import torch
-from model import TerraLSTM
+from .model import TerraLSTM
 import numpy as np
 import pandas as pd
 import warnings

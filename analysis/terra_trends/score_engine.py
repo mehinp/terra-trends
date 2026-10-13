@@ -2,10 +2,12 @@
 # Runs inference using pre-computed static LSTM forecasts
 
 import argparse
+from pathlib import Path
 import pandas as pd
 import numpy as np
 import warnings
-from survival_base_rates import compute_survival_probability, init_survival_model
+from .survival import compute_survival_probability, init_survival_model
+from .paths import MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH
 
 warnings.filterwarnings("ignore")
 
@@ -23,7 +25,7 @@ def _get_county_pop(county: str, econ_data: pd.DataFrame) -> float:
     return float(rows.iloc[-1]) if len(rows) > 0 else None
 
 
-def _load_static_forecasts(path: str) -> pd.DataFrame:
+def _load_static_forecasts(path: str | Path) -> pd.DataFrame:
     df = pd.read_csv(path)
     df = df[df["status"] == "ok"]
     df = df.set_index(["county", "sector", "horizon"])
@@ -36,9 +38,9 @@ def score_all_counties(
     employee_count: int,
     founding_year: int,
     econ_data: pd.DataFrame,
-    static_forecasts_path: str,
+    static_forecasts_path: str | Path,
     horizon: str = "3y",
-    qcew_path: str = "data/qcew_long.csv",
+    qcew_path: str | Path = QCEW_DATA_PATH,
 ) -> pd.DataFrame:
     """
     Score all 159 Georgia counties for a given business profile.
@@ -49,7 +51,7 @@ def score_all_counties(
     current_revenue       : float — current annual revenue in USD
     employee_count        : int
     founding_year         : int
-    econ_data             : pd.DataFrame — merged_data.csv
+    econ_data             : pd.DataFrame — merged_data_v2.csv
     static_forecasts_path : str   — path to static_forecasts.csv
     horizon               : str   — '1y', '3y', or '5y'
     qcew_path             : str   — path to qcew_long.csv
@@ -63,7 +65,7 @@ def score_all_counties(
     results = []
     static_forecasts = _load_static_forecasts(static_forecasts_path)
 
-    init_survival_model(qcew_path=qcew_path, merged_path="data/merged_data_v2.csv")
+    init_survival_model(qcew_path=qcew_path, merged_path=MERGED_DATA_PATH)
 
     print(f"\nScoring {len(counties)} counties for '{sector}' ({horizon} horizon)...")
     print(
@@ -288,8 +290,8 @@ def predict(
     current_revenue: float,
     employee_count: int,
     founding_year: int,
-    data_path: str,
-    static_forecasts_path: str,
+    data_path: str | Path,
+    static_forecasts_path: str | Path,
     horizon: str = "3y",
 ):
     econ_data = pd.read_csv(data_path).sort_values(["County", "Year"])
@@ -311,7 +313,7 @@ def predict(
 
 
 # CLI
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="TerraTrends County Expansion Ranker")
 
     parser.add_argument("--sector", type=str, required=True, help="Business sector")
@@ -321,11 +323,11 @@ if __name__ == "__main__":
     parser.add_argument("--employees", type=int, default=10, help="Employee count")
     parser.add_argument("--founding-year", type=int, default=2015, help="Year founded")
     parser.add_argument("--horizon", type=str, default="3y", choices=["1y", "3y", "5y"])
-    parser.add_argument("--data", type=str, default="data/merged_data_v2.csv")
+    parser.add_argument("--data", type=str, default=MERGED_DATA_PATH)
     parser.add_argument(
         "--static-forecasts",
         type=str,
-        default="train_inference_scripts/static_forecasts.csv",
+        default=STATIC_FORECASTS_PATH,
     )
 
     args = parser.parse_args()
@@ -339,3 +341,7 @@ if __name__ == "__main__":
         static_forecasts_path=args.static_forecasts,
         horizon=args.horizon,
     )
+
+
+if __name__ == "__main__":
+    main()

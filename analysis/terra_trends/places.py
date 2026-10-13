@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 import requests
@@ -196,6 +197,13 @@ class PlacesSearcher:
 def main():
     """Main function to run the places search."""
 
+    parser = argparse.ArgumentParser(
+        description="Search Google Places in Georgia counties"
+    )
+    parser.add_argument("county", nargs="?", help="County name")
+    parser.add_argument("category", nargs="?", help="Business category")
+    args = parser.parse_args()
+
     # Get API key from environment variable
     api_key = os.environ.get("GOOGLE_MAPS_API_KEY")
 
@@ -206,9 +214,9 @@ def main():
         sys.exit(1)
 
     # Get user input
-    if len(sys.argv) >= 3:
-        county_name = sys.argv[1]
-        category = sys.argv[2]
+    if args.county is not None and args.category is not None:
+        county_name = args.county
+        category = args.category
     else:
         print("🔍 Google Places Search for Georgia Counties\n")
         county_name = input("Enter county name (e.g., Fulton): ").strip()

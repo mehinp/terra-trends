@@ -27,7 +27,7 @@ create `.venv/` with the dependencies recorded in `uv.lock`.
 cd analysis
 uv sync --locked
 source .venv/bin/activate
-uv run --locked uvicorn api:app --app-dir train_inference_scripts --port 8000
+uv run --locked uvicorn terra_trends.api:app --port 8000
 ```
 
 The last command starts a local API at http://localhost:8000 (`POST /analysis/predict`).
@@ -49,7 +49,7 @@ dependency, run `uv lock --upgrade-package <package>` followed by
 From `analysis/`, start training explicitly:
 
 ```bash
-uv run --locked python train_inference_scripts/lstm_train.py
+uv run --locked terra-trends-train
 ```
 
 The default run uses `data/merged_data_v2.csv`, trains for up to 150 epochs, and
@@ -57,6 +57,40 @@ writes `lstm_model_v2.pt` and `lstm_eval_v2.csv` in the current directory.
 Use `--data`, `--output-dir`, and `--epochs` to override those settings, or
 `--help` to inspect the options. Importing the training module performs no
 preprocessing, training, or artifact writes.
+
+### Package and commands
+
+Python code lives in the installed `terra_trends` package. `uv sync --locked`
+installs it in editable mode, so source changes are available immediately.
+
+```text
+analysis/
+  terra_trends/               Reusable Python modules and command entry points
+  tests/                     Regression tests
+  data/                      Source datasets
+  train_inference_scripts/   Existing static_forecasts.csv artifact
+```
+
+From `analysis/`, the following commands are available:
+
+```bash
+uv run --locked terra-trends-score --sector "Retail trade"
+uv run --locked terra-trends-train --help
+uv run --locked terra-trends-generate-forecasts --help
+uv run --locked terra-trends-search --help
+```
+
+Forecast generation requires a trained checkpoint; Places search requires
+`GOOGLE_MAPS_API_KEY`. Training and forecast generation keep writing to the
+current directory unless an output location is supplied. Default input CSVs
+are resolved from the checkout in editable mode and included in built packages;
+explicit file arguments are interpreted relative to the current directory.
+
+Run the tests from `analysis/` with:
+
+```bash
+uv run --locked python -m unittest discover -s tests -v
+```
 
 ### Python formatting and linting
 

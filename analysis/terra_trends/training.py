@@ -30,9 +30,10 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from sklearn.metrics import confusion_matrix, f1_score
 
-from geography import GA_NEIGHBORS
-from model import TerraLSTM
-from preprocessing import (
+from .geography import GA_NEIGHBORS
+from .model import TerraLSTM
+from .paths import MERGED_DATA_PATH
+from .preprocessing import (
     CLASS_BINS,
     CLASS_GROWTH_RATES,
     CLASS_LABELS,
@@ -63,7 +64,7 @@ N_NEIGHBORS = 3
 
 
 def train(
-    data_path: str | Path = "data/merged_data_v2.csv",
+    data_path: str | Path = MERGED_DATA_PATH,
     output_dir: str | Path = ".",
     epochs: int = EPOCHS,
 ) -> Path:
@@ -320,9 +321,7 @@ def train(
 
 def main():
     parser = argparse.ArgumentParser(description="Train the Terra Trends LSTM model")
-    parser.add_argument(
-        "--data", default="data/merged_data_v2.csv", help="Merged training CSV"
-    )
+    parser.add_argument("--data", default=MERGED_DATA_PATH, help="Merged training CSV")
     parser.add_argument(
         "--output-dir",
         default=".",
