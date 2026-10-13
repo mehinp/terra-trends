@@ -92,6 +92,11 @@ Run the tests from `analysis/` with:
 uv run --locked python -m unittest discover -s tests -v
 ```
 
+GitHub Actions runs these regression tests on Python 3.12 alongside the lint and
+format checks. The test job uses a macOS runner and the existing lockfile to
+avoid downloading Linux CUDA dependencies. CUDA tests are skipped when CUDA
+is unavailable.
+
 ### Python formatting and linting
 
 Ruff and pre-commit are included in the uv development dependencies and installed

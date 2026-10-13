@@ -30,3 +30,29 @@ jobs:
         run: uv run --locked --only-group dev ruff check --output-format github .
       - name: Check formatting
         run: uv run --locked --only-group dev ruff format --check .
+
+  python-tests:
+    name: Python regression tests
+    # The locked macOS PyTorch wheel avoids Linux CUDA dependencies.
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: analysis
+    env:
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.9.18"
+          working-directory: analysis
+          enable-cache: true
+      - name: Install Python 3.12
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.12 --no-dev
+      - name: Run regression tests
+        run: uv run --locked --no-dev python -m unittest discover -s tests -v
