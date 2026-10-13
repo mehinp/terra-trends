@@ -19,13 +19,27 @@ Open http://localhost:5173. No key? Use `VITE_DEBUG_DEMO_DATA=true npm run dev` 
 
 ## Analysis
 
-Run everything from `analysis/`.
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Run everything from `analysis/`. uv will download Python 3.12 if needed and
+create `.venv/` with the dependencies recorded in `uv.lock`.
 
 ```bash
 cd analysis
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-uvicorn api:app --app-dir train_inference_scripts --port 8000
+uv sync --locked
+source .venv/bin/activate
+uv run --locked uvicorn api:app --app-dir train_inference_scripts --port 8000
 ```
 
 The last command starts a local API at http://localhost:8000 (`POST /analysis/predict`).
+
+The activation step makes plain `python` commands use `.venv` in the current
+terminal session. You can also use `uv run --locked python` to run analysis
+scripts in that environment without activation. For editor import checking and
+autocomplete, select `analysis/.venv/bin/python` as the Python interpreter.
+
+Dependencies are declared in `analysis/pyproject.toml`; `analysis/uv.lock` records
+the exact resolved versions. To add a dependency, run `uv add <package>` from
+`analysis/`, then commit both files. To deliberately update an existing
+dependency, run `uv lock --upgrade-package <package>` followed by
+`uv sync --locked` and verify the affected workflow. Regular setup uses
+`uv sync --locked` so an outdated lockfile fails instead of being rewritten.

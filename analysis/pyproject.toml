@@ -1,0 +1,22 @@
+[project]
+name = "terra-trends-analysis"
+version = "0.1.0"
+description = "Python models, data analysis, and prediction API for Terra Trends"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pandas",
+    "seaborn",
+    "matplotlib",
+    "scipy",
+    "numpy",
+    "scikit-learn",
+    "torch",
+    "requests",
+    "tqdm",
+    "pyarrow",
+    "fastapi[standard]",
+    "uvicorn",
+]
+
+[tool.uv]
+package = false
