@@ -1,7 +1,8 @@
 from fastapi import FastAPI
-from score_engine import predict
+from .score_engine import predict
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from .paths import MERGED_DATA_PATH, STATIC_FORECASTS_PATH
 
 app = FastAPI()
 
@@ -24,8 +25,8 @@ class PredictionRequest(BaseModel):
 
 @app.post("/analysis/predict")
 def make_pred(request: PredictionRequest):
-    econ_data = "data/merged_data_v2.csv"
-    static_forecasts_path = "train_inference_scripts/static_forecasts.csv"
+    econ_data = MERGED_DATA_PATH
+    static_forecasts_path = STATIC_FORECASTS_PATH
     return predict(
         request.sector,
         request.revenue,

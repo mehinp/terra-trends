@@ -18,8 +18,34 @@ dependencies = [
     "uvicorn",
 ]
 
-[tool.uv]
-package = false
+[project.scripts]
+terra-trends-train = "terra_trends.training:main"
+terra-trends-score = "terra_trends.score_engine:main"
+terra-trends-generate-forecasts = "terra_trends.forecast_generation:main"
+terra-trends-search = "terra_trends.places:main"
+
+[build-system]
+requires = ["hatchling==1.32.4"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["terra_trends"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"data/merged_data_v2.csv" = "terra_trends/data/merged_data_v2.csv"
+"data/qcew_long.csv" = "terra_trends/data/qcew_long.csv"
+"train_inference_scripts/static_forecasts.csv" = "terra_trends/data/static_forecasts.csv"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/terra_trends",
+    "/tests",
+    "/pyproject.toml",
+    "/uv.lock",
+    "/data/merged_data_v2.csv",
+    "/data/qcew_long.csv",
+    "/train_inference_scripts/static_forecasts.csv",
+]
 
 [tool.ruff]
 target-version = "py312"

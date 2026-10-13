@@ -3,7 +3,6 @@
 import contextlib
 import io
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
@@ -11,9 +10,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train_inference_scripts"))
-
-from preprocessing import (
+from terra_trends.preprocessing import (
     MACRO_FEATURES,
     SECTOR_COLS,
     SECTOR_TO_QCEW,

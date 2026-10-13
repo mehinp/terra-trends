@@ -9,7 +9,8 @@ import torch
 from torch.utils.data import Dataset
 from sklearn.preprocessing import StandardScaler
 
-from geography import GA_NEIGHBORS
+from .geography import GA_NEIGHBORS
+from .paths import MERGED_DATA_PATH
 
 # Class bins applied to RAW (un-normalized) rolling-avg growth rates
 CLASS_BINS = [-np.inf, -0.05, 0.05, 0.20, np.inf]
@@ -105,7 +106,7 @@ class TrainingData:
 
 
 def prepare_data(
-    data_path: str | Path = "data/merged_data_v2.csv", n_classes: int = 4
+    data_path: str | Path = MERGED_DATA_PATH, n_classes: int = 4
 ) -> TrainingData:
     """Load the existing training data and preserve its preprocessing pipeline."""
 

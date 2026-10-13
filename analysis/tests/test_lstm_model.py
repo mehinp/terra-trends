@@ -1,17 +1,14 @@
 """Model configuration, training, and checkpoint loading contracts."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train_inference_scripts"))
-
-import lstm_forecaster
-from model import TerraLSTM
+from terra_trends import forecasting
+from terra_trends.model import TerraLSTM
 
 
 def checkpoint_config(horizon=3):
@@ -91,10 +88,10 @@ class TerraLSTMTests(unittest.TestCase):
             path = Path(directory) / "model.pt"
             torch.save(checkpoint, path)
             with (
-                patch.object(lstm_forecaster, "_model", None),
-                patch.object(lstm_forecaster, "_pkg", None),
+                patch.object(forecasting, "_model", None),
+                patch.object(forecasting, "_pkg", None),
             ):
-                loaded, package = lstm_forecaster._load(path)
+                loaded, package = forecasting._load(path)
                 self.assertIsInstance(loaded, TerraLSTM)
                 self.assertFalse(loaded.training)
                 self.assertEqual(package["config"], config)

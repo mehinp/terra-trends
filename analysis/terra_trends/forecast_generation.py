@@ -1,22 +1,24 @@
 """
 Generate static LSTM forecasts for all counties × sectors × horizons.
 
-Runs lstm_forecaster once (model loads and caches on first call), sweeps
+Loads the forecasting model once (and caches it), sweeps
 every (county, sector) pair, and writes a flat CSV with one row per
 (county, sector, horizon).
 
 Usage:
-    python generate_static_forecasts.py \
+    terra-trends-generate-forecasts \
         --data data/merged_data_v2.csv \
         --model lstm_model_v2.pt \
         --out static_forecasts.csv
 """
 
 import argparse
+from pathlib import Path
 import pandas as pd
 import numpy as np
 import warnings
-from lstm_forecaster import _load, forecast_multiple_horizons
+from .forecasting import _load, forecast_multiple_horizons
+from .paths import MERGED_DATA_PATH
 
 warnings.filterwarnings("ignore")
 
@@ -29,7 +31,7 @@ def _get_county_pop(county: str, df: pd.DataFrame):
     return float(rows.iloc[-1]) if len(rows) > 0 else None
 
 
-def generate(data_path: str, model_path: str, out_path: str):
+def generate(data_path: str | Path, model_path: str | Path, out_path: str | Path):
     df = pd.read_csv(data_path).sort_values(["County", "Year"])
     print(f"Loaded data: {df['County'].nunique()} counties")
 
@@ -121,11 +123,15 @@ def generate(data_path: str, model_path: str, out_path: str):
     print(f"Saved to: {out_path}  ({len(out_df):,} rows total)")
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data", default="data/merged_data_v2.csv")
+    parser.add_argument("--data", default=MERGED_DATA_PATH)
     parser.add_argument("--model", default="lstm_model_v2.pt")
     parser.add_argument("--out", default="static_forecasts.csv")
     args = parser.parse_args()
 
     generate(args.data, args.model, args.out)
+
+
+if __name__ == "__main__":
+    main()

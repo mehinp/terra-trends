@@ -14,12 +14,12 @@ Signals (all applied as logit-space multipliers):
 Signals 3-7 come from QCEW data (qcew_long.csv). When QCEW data is
 suppressed for a county/sector pair (BLS privacy rules, ~30% of cases),
 those signals gracefully fall back to neutral (1.0x multiplier). The
-income signal (signal 5) is always available from merged_data.csv.
+income signal (signal 5) is always available from merged_data_v2.csv.
 
 Usage:
-  from survival_base_rates import SurvivalModel
+  from terra_trends.survival import SurvivalModel
 
-  model = SurvivalModel('data/qcew_long.csv', 'data/merged_data.csv')
+  model = SurvivalModel('data/qcew_long.csv', 'data/merged_data_v2.csv')
 
   p = model.compute(
       sector='Accommodation and food services',
@@ -31,9 +31,12 @@ Usage:
   )
 """
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import warnings
+from .paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 
 warnings.filterwarnings("ignore")
 
@@ -140,7 +143,7 @@ def _income_mult(pci_ratio) -> float:
     County per-capita personal income / GA state median PCI.
     Higher local income = more spending power = better survival environment.
     Data range: p5=0.79, p50=1.00, p95=1.43
-    99% coverage — always available from merged_data.csv.
+    99% coverage — always available from merged_data_v2.csv.
     """
     if pd.isna(pci_ratio) or pci_ratio <= 0:
         return 1.0
@@ -183,7 +186,7 @@ class SurvivalModel:
     Parameters
     ----------
     qcew_path   : path to qcew_long.csv (output of fetch_qcew.py)
-    merged_path : path to merged_data.csv (for PCI data)
+    merged_path : path to merged_data_v2.csv (for PCI data)
     """
 
     def __init__(self, qcew_path: str, merged_path: str):
@@ -345,8 +348,8 @@ _default_model: SurvivalModel = None
 
 
 def init_survival_model(
-    qcew_path: str = "data/qcew_long.csv",
-    merged_path: str = "data/merged_data.csv",
+    qcew_path: str | Path = QCEW_DATA_PATH,
+    merged_path: str | Path = MERGED_DATA_PATH,
 ):
     """Call once at startup to load the QCEW data into memory."""
     global _default_model

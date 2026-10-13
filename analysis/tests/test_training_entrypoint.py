@@ -7,15 +7,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train_inference_scripts"))
-
-import lstm_train
+from terra_trends import training
 
 
 class TrainingEntrypointTests(unittest.TestCase):
     def test_import_does_not_read_data_seed_rng_print_or_write_artifacts(self):
-        scripts = Path(lstm_train.__file__).parent
-        code = f"""
+        code = """
 import contextlib, io, pathlib, sys, warnings
 from unittest.mock import patch
 import numpy as np
@@ -23,7 +20,6 @@ import pandas as pd
 import torch
 import sklearn.metrics
 import sklearn.preprocessing
-sys.path.insert(0, {str(scripts)!r})
 filters = warnings.filters.copy()
 output = io.StringIO()
 with (
@@ -33,7 +29,7 @@ with (
     patch.object(torch, 'save', side_effect=AssertionError('Checkpoint written during import')),
     contextlib.redirect_stdout(output),
 ):
-    import lstm_train
+    from terra_trends import training
 assert output.getvalue() == ''
 assert warnings.filters == filters
 assert list(pathlib.Path.cwd().iterdir()) == []
@@ -51,7 +47,7 @@ assert list(pathlib.Path.cwd().iterdir()) == []
     def test_help_works_without_data_in_current_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
-                [sys.executable, lstm_train.__file__, "--help"],
+                [sys.executable, "-m", "terra_trends.training", "--help"],
                 cwd=directory,
                 capture_output=True,
                 text=True,
@@ -64,12 +60,12 @@ assert list(pathlib.Path.cwd().iterdir()) == []
 
     def test_cli_passes_selected_options_to_training(self):
         with (
-            patch.object(lstm_train, "train") as train,
+            patch.object(training, "train") as train,
             patch.object(
                 sys,
                 "argv",
                 [
-                    "lstm_train.py",
+                    "training.py",
                     "--data",
                     "custom.csv",
                     "--output-dir",
@@ -79,13 +75,13 @@ assert list(pathlib.Path.cwd().iterdir()) == []
                 ],
             ),
         ):
-            lstm_train.main()
+            training.main()
         train.assert_called_once_with("custom.csv", "artifacts", 2)
 
     def test_nonpositive_epochs_are_rejected_before_preprocessing(self):
-        with patch.object(lstm_train, "prepare_data") as prepare:
+        with patch.object(training, "prepare_data") as prepare:
             with self.assertRaisesRegex(ValueError, "positive integer"):
-                lstm_train.train(epochs=0)
+                training.train(epochs=0)
         prepare.assert_not_called()
 
 
