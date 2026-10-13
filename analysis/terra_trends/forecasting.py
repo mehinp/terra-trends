@@ -22,6 +22,7 @@ Changes vs original:
 
 import torch
 from pathlib import Path
+from typing import Any
 from .model import TerraLSTM
 import numpy as np
 import pandas as pd
@@ -29,15 +30,17 @@ import warnings
 
 warnings.filterwarnings("ignore")
 
-_pkg = None
-_model = None
-_model_path = None
+_pkg: dict[str, Any] | None = None
+_model: TerraLSTM | None = None
+_model_path: Path | None = None
 
 
-def _load(model_path: str | Path = "lstm_model_v2.pt"):
+def _load(
+    model_path: str | Path = "lstm_model_v2.pt",
+) -> tuple[TerraLSTM, dict[str, Any]]:
     global _pkg, _model, _model_path
     path = Path(model_path).resolve()
-    if _model is not None and _model_path == path:
+    if _model is not None and _pkg is not None and _model_path == path:
         return _model, _pkg
 
     pkg = torch.load(path, map_location="cpu", weights_only=False)
@@ -161,8 +164,8 @@ def forecast_multiple_horizons(
     sector: str,
     df: pd.DataFrame,
     base_year: int = 2023,
-    model_path: str = "lstm_model_v2.pt",
-    county_pop: float = None,
+    model_path: str | Path = "lstm_model_v2.pt",
+    county_pop: float | None = None,
 ) -> dict:
     """
     Forecast 1Y, 3Y, 5Y horizons.
