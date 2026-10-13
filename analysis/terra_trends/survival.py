@@ -189,10 +189,12 @@ class SurvivalModel:
     merged_path : path to merged_data_v2.csv (for PCI data)
     """
 
-    def __init__(self, qcew_path: str, merged_path: str):
+    def __init__(self, qcew_path: str | Path, merged_path: str | Path):
         self._signals = self._build_signal_table(qcew_path, merged_path)
 
-    def _build_signal_table(self, qcew_path: str, merged_path: str) -> pd.DataFrame:
+    def _build_signal_table(
+        self, qcew_path: str | Path, merged_path: str | Path
+    ) -> pd.DataFrame:
         """
         Precompute all QCEW-derived signals for every (County, Sector, Year).
         Called once at load time.
@@ -344,7 +346,7 @@ class SurvivalModel:
 # during the transition. Instantiate SurvivalModel instead for
 # production use (avoids reloading QCEW data on every call).
 # -------------------------------------------------------------------
-_default_model: SurvivalModel = None
+_default_model: SurvivalModel | None = None
 
 
 def init_survival_model(
@@ -364,13 +366,16 @@ def compute_survival_probability(
     employee_count: int,
     horizon: str,
     forecast_year: int = 2023,
-    economic_adjustment: float = None,
+    economic_adjustment: float | None = None,
 ) -> float:
     """
     Compute survival probability. Requires init_survival_model() to have
-    been called first. Falls back to legacy calculation if not initialized.
+    been called first.
     """
     global _default_model
+
+    if _default_model is None:
+        raise RuntimeError("Call init_survival_model() before computing survival")
 
     return _default_model.compute(
         sector=sector,

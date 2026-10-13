@@ -20,7 +20,7 @@ POP_DAMPEN_THRESHOLD = 40_000
 
 
 # change this later to get population data from 2026
-def _get_county_pop(county: str, econ_data: pd.DataFrame) -> float:
+def _get_county_pop(county: str, econ_data: pd.DataFrame) -> float | None:
     rows = econ_data[econ_data["County"] == county]["TOT_POP"].dropna()
     return float(rows.iloc[-1]) if len(rows) > 0 else None
 
@@ -93,7 +93,7 @@ def score_all_counties(
                     f"No static forecast for ({county}, {sector}, {horizon})"
                 )
 
-            row_fc = static_forecasts.loc[key]
+            row_fc = static_forecasts.loc[key, :]
             fc = {
                 "revenue_score": row_fc["revenue_score"],
                 "total_growth": row_fc["total_growth"],

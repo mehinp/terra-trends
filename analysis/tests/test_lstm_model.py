@@ -75,8 +75,10 @@ class TerraLSTMTests(unittest.TestCase):
         loss.backward()
         for name, parameter in model.named_parameters():
             with self.subTest(parameter=name):
-                self.assertIsNotNone(parameter.grad)
-                self.assertTrue(torch.isfinite(parameter.grad).all())
+                gradient = parameter.grad
+                self.assertIsNotNone(gradient)
+                assert gradient is not None
+                self.assertTrue(torch.isfinite(gradient).all())
         optimizer.step()
         self.assertFalse(torch.equal(original, model.input_proj.weight))
 

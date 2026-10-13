@@ -1,13 +1,17 @@
 """Training imports and CLI options should have predictable side effects."""
 
 from pathlib import Path
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import torch
 
 from terra_trends import training
+from test_preprocessing import training_fixture
 
 
 class TrainingEntrypointTests(unittest.TestCase):
@@ -83,6 +87,25 @@ assert list(pathlib.Path.cwd().iterdir()) == []
             with self.assertRaisesRegex(ValueError, "positive integer"):
                 training.train(epochs=0)
         prepare.assert_not_called()
+
+    def test_nonfinite_validation_loss_does_not_write_artifacts(self):
+        class NonFiniteLoss(torch.nn.Module):
+            def forward(self, logits, targets):
+                return logits.sum() * float("nan")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "training.csv"
+            output = Path(directory) / "artifacts"
+            training_fixture().to_csv(path, index=False)
+            with (
+                patch.object(
+                    training.nn, "CrossEntropyLoss", return_value=NonFiniteLoss()
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaisesRegex(RuntimeError, "no finite validation loss"),
+            ):
+                training.train(path, output, epochs=1)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

@@ -160,14 +160,14 @@ def prepare_data(
     print("Fitting scalers...")
     sector_scalers = {}
     for sector in SECTOR_COLS:
-        vals = df_wins[sector].dropna().values.reshape(-1, 1)
+        vals = df_wins[sector].dropna().to_numpy().reshape(-1, 1)
         scaler = StandardScaler()
         scaler.fit(vals)
         sector_scalers[sector] = scaler
 
     macro_scalers = {}
     for feat in MACRO_FEATURES:
-        vals = df[feat].dropna().values.reshape(-1, 1)
+        vals = df[feat].dropna().to_numpy().reshape(-1, 1)
         scaler = StandardScaler()
         scaler.fit(vals)
         macro_scalers[feat] = scaler
@@ -256,7 +256,7 @@ def prepare_data(
 
         # Fit scalers on non-null values
         for feat_idx, col in enumerate([emp_col, wage_col]):
-            vals = df[col].dropna().values.reshape(-1, 1)
+            vals = df[col].dropna().to_numpy().reshape(-1, 1)
             scaler = StandardScaler()
             scaler.fit(vals)
             qcew_scalers[(sector, feat_idx)] = scaler

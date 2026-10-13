@@ -168,8 +168,11 @@ def train(
 
                 loss = (
                     sum(
-                        criterion(logits[:, step, :], y_labels[:, step])
-                        for step in range(FORECAST_HORIZON)
+                        (
+                            criterion(logits[:, step, :], y_labels[:, step])
+                            for step in range(FORECAST_HORIZON)
+                        ),
+                        torch.zeros((), device=device),
                     )
                     / FORECAST_HORIZON
                 )
@@ -190,8 +193,11 @@ def train(
                     y_labels = y_labels.to(device)
                     val_loss += (
                         sum(
-                            criterion(logits[:, step, :], y_labels[:, step])
-                            for step in range(FORECAST_HORIZON)
+                            (
+                                criterion(logits[:, step, :], y_labels[:, step])
+                                for step in range(FORECAST_HORIZON)
+                            ),
+                            torch.zeros((), device=device),
                         ).item()
                         / FORECAST_HORIZON
                     )
@@ -214,6 +220,8 @@ def train(
                 print(f"\n  Early stopping at epoch {epoch}")
                 break
 
+        if best_state is None:
+            raise RuntimeError("Training produced no finite validation loss")
         model.load_state_dict(best_state)
         print(f"\nBest val loss: {best_val_loss:.4f}")
 
