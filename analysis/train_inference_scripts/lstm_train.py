@@ -28,6 +28,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import confusion_matrix, f1_score
 import warnings
 from geography import GA_NEIGHBORS
+from model import TerraLSTM
 
 warnings.filterwarnings("ignore")
 
@@ -431,63 +432,25 @@ test_loader = DataLoader(
 )
 
 
-# -------------------------------------------------------------------
-# Model
-# -------------------------------------------------------------------
-class TerraLSTM(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.sector_emb = nn.Embedding(N_SECTORS, SECTOR_EMB_DIM)
-        self.county_emb = nn.Embedding(N_COUNTIES, COUNTY_EMB_DIM)
-        self.year_emb = nn.Embedding(N_YEARS, YEAR_EMB_DIM)
-
-        proj_input = INPUT_SIZE + SECTOR_EMB_DIM + COUNTY_EMB_DIM + YEAR_EMB_DIM
-        self.input_proj = nn.Linear(proj_input, HIDDEN_SIZE)
-
-        self.lstm = nn.LSTM(
-            input_size=HIDDEN_SIZE,
-            hidden_size=HIDDEN_SIZE,
-            num_layers=NUM_LAYERS,
-            dropout=DROPOUT,  # 0.4 — increased to reduce overfitting
-            batch_first=True,
-        )
-        self.dropout = nn.Dropout(DROPOUT)
-
-        self.heads = nn.ModuleList(
-            [
-                nn.Sequential(
-                    nn.Linear(HIDDEN_SIZE, 64),
-                    nn.ReLU(),
-                    nn.Dropout(0.2),
-                    nn.Linear(64, N_CLASSES),
-                )
-                for _ in range(FORECAST_HORIZON)
-            ]
-        )
-
-    def forward(self, county_idx, sector_idx, year_idx, x_seq):
-        B, T, _ = x_seq.shape
-
-        s_emb = self.sector_emb(sector_idx).unsqueeze(1).expand(B, T, -1)
-        c_emb = self.county_emb(county_idx).unsqueeze(1).expand(B, T, -1)
-
-        yr_range = year_idx.unsqueeze(1) + torch.arange(
-            T, device=x_seq.device
-        ).unsqueeze(0)
-        yr_range = yr_range.clamp(0, N_YEARS - 1)
-        y_emb = self.year_emb(yr_range)
-
-        x = torch.cat([x_seq, s_emb, c_emb, y_emb], dim=-1)
-        x = torch.relu(self.input_proj(x))
-
-        out, _ = self.lstm(x)
-        last = self.dropout(out[:, -1, :])
-
-        logits = [head(last) for head in self.heads]
-        return torch.stack(logits, dim=1)
+# Model configuration is also stored in the checkpoint.
+model_config = {
+    "hidden_size": HIDDEN_SIZE,
+    "num_layers": NUM_LAYERS,
+    "dropout": DROPOUT,
+    "sector_emb_dim": SECTOR_EMB_DIM,
+    "county_emb_dim": COUNTY_EMB_DIM,
+    "year_emb_dim": YEAR_EMB_DIM,
+    "input_size": INPUT_SIZE,
+    "forecast_horizon": FORECAST_HORIZON,
+    "seq_len": SEQ_LEN,
+    "n_sectors": N_SECTORS,
+    "n_counties": N_COUNTIES,
+    "n_years": N_YEARS,
+    "n_classes": N_CLASSES,
+}
 
 
-model = TerraLSTM().to(device)
+model = TerraLSTM(model_config).to(device)
 optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
 criterion = nn.CrossEntropyLoss(weight=class_weights.to(device))
@@ -642,21 +605,7 @@ print("\nSaving...")
 torch.save(
     {
         "model_state": best_state,
-        "config": {
-            "hidden_size": HIDDEN_SIZE,
-            "num_layers": NUM_LAYERS,
-            "dropout": DROPOUT,
-            "sector_emb_dim": SECTOR_EMB_DIM,
-            "county_emb_dim": COUNTY_EMB_DIM,
-            "year_emb_dim": YEAR_EMB_DIM,
-            "input_size": INPUT_SIZE,
-            "forecast_horizon": FORECAST_HORIZON,
-            "seq_len": SEQ_LEN,
-            "n_sectors": N_SECTORS,
-            "n_counties": N_COUNTIES,
-            "n_years": N_YEARS,
-            "n_classes": N_CLASSES,
-        },
+        "config": model_config,
         "sector_cols": SECTOR_COLS,
         "macro_features": MACRO_FEATURES,
         "county2idx": county2idx,

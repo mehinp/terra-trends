@@ -21,7 +21,7 @@ Changes vs original:
 """
 
 import torch
-import torch.nn as nn
+from model import TerraLSTM
 import numpy as np
 import pandas as pd
 import warnings
@@ -40,56 +40,7 @@ def _load(model_path: str = "lstm_model_v2.pt"):
     pkg = torch.load(model_path, map_location="cpu", weights_only=False)
     cfg = pkg["config"]
 
-    class TerraLSTM(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.sector_emb = nn.Embedding(cfg["n_sectors"], cfg["sector_emb_dim"])
-            self.county_emb = nn.Embedding(cfg["n_counties"], cfg["county_emb_dim"])
-            self.year_emb = nn.Embedding(cfg["n_years"], cfg["year_emb_dim"])
-
-            proj_input = (
-                cfg["input_size"]
-                + cfg["sector_emb_dim"]
-                + cfg["county_emb_dim"]
-                + cfg["year_emb_dim"]
-            )
-            self.input_proj = nn.Linear(proj_input, cfg["hidden_size"])
-
-            self.lstm = nn.LSTM(
-                input_size=cfg["hidden_size"],
-                hidden_size=cfg["hidden_size"],
-                num_layers=cfg["num_layers"],
-                dropout=cfg["dropout"],
-                batch_first=True,
-            )
-            self.dropout = nn.Dropout(cfg["dropout"])
-            self.heads = nn.ModuleList(
-                [
-                    nn.Sequential(
-                        nn.Linear(cfg["hidden_size"], 64),
-                        nn.ReLU(),
-                        nn.Dropout(0.2),
-                        nn.Linear(64, cfg["n_classes"]),
-                    )
-                    for _ in range(cfg["forecast_horizon"])
-                ]
-            )
-
-        def forward(self, county_idx, sector_idx, year_idx, x_seq):
-            B, T, _ = x_seq.shape
-            s_emb = self.sector_emb(sector_idx).unsqueeze(1).expand(B, T, -1)
-            c_emb = self.county_emb(county_idx).unsqueeze(1).expand(B, T, -1)
-            yr_range = year_idx.unsqueeze(1) + torch.arange(T).unsqueeze(0)
-            yr_range = yr_range.clamp(0, cfg["n_years"] - 1)
-            y_emb = self.year_emb(yr_range)
-            x = torch.cat([x_seq, s_emb, c_emb, y_emb], dim=-1)
-            x = torch.relu(self.input_proj(x))
-            out, _ = self.lstm(x)
-            last = self.dropout(out[:, -1, :])
-            logits = [head(last) for head in self.heads]
-            return torch.stack(logits, dim=1)
-
-    m = TerraLSTM()
+    m = TerraLSTM(cfg)
     m.load_state_dict(pkg["model_state"])
     m.eval()
 
