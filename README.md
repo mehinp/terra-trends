@@ -44,6 +44,20 @@ dependency, run `uv lock --upgrade-package <package>` followed by
 `uv sync --locked` and verify the affected workflow. Regular setup uses
 `uv sync --locked` so an outdated lockfile fails instead of being rewritten.
 
+### Training
+
+From `analysis/`, start training explicitly:
+
+```bash
+uv run --locked python train_inference_scripts/lstm_train.py
+```
+
+The default run uses `data/merged_data_v2.csv`, trains for up to 150 epochs, and
+writes `lstm_model_v2.pt` and `lstm_eval_v2.csv` in the current directory.
+Use `--data`, `--output-dir`, and `--epochs` to override those settings, or
+`--help` to inspect the options. Importing the training module performs no
+preprocessing, training, or artifact writes.
+
 ### Python formatting and linting
 
 Ruff and pre-commit are included in the uv development dependencies and installed
