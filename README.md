@@ -43,3 +43,36 @@ the exact resolved versions. To add a dependency, run `uv add <package>` from
 dependency, run `uv lock --upgrade-package <package>` followed by
 `uv sync --locked` and verify the affected workflow. Regular setup uses
 `uv sync --locked` so an outdated lockfile fails instead of being rewritten.
+
+### Python formatting and linting
+
+Ruff and pre-commit are included in the uv development dependencies and installed
+by `uv sync --locked`. From `analysis/`, run:
+
+```bash
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+```
+
+To apply safe lint fixes and formatting locally:
+
+```bash
+uv run --locked ruff check --fix .
+uv run --locked ruff format .
+```
+
+Review automatic fixes before committing. Linting checks basic Python errors,
+unused imports and variables, and import placement. Formatting uses 88-character
+lines, double quotes, and four-space indentation.
+
+Install the Git hooks once per checkout from the repository root:
+
+```bash
+uv run --project analysis --locked pre-commit install
+uv run --project analysis --locked pre-commit run --all-files
+```
+
+The hooks apply safe lint fixes and formatting to staged Python files under
+`analysis/`; stage any resulting changes and commit again. GitHub Actions checks
+lint and formatting on pull requests and pushes to `main` using the same locked
+Ruff version.

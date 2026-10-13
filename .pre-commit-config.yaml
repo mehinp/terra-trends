@@ -1,0 +1,15 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: uv run --project analysis --locked ruff check --fix
+        language: system
+        types_or: [python, pyi]
+        files: ^analysis/
+      - id: ruff-format
+        name: Ruff format
+        entry: uv run --project analysis --locked ruff format
+        language: system
+        types_or: [python, pyi]
+        files: ^analysis/

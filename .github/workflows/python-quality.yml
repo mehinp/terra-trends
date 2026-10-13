@@ -1,0 +1,32 @@
+name: Python quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-quality:
+    name: Python lint and format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: analysis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.9.18"
+          working-directory: analysis
+          enable-cache: true
+      - name: Install development tools
+        run: uv sync --locked --only-group dev
+      - name: Check lint
+        run: uv run --locked --only-group dev ruff check --output-format github .
+      - name: Check formatting
+        run: uv run --locked --only-group dev ruff format --check .
