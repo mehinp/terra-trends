@@ -90,6 +90,7 @@ class TerraLSTMTests(unittest.TestCase):
             with (
                 patch.object(forecasting, "_model", None),
                 patch.object(forecasting, "_pkg", None),
+                patch.object(forecasting, "_model_path", None),
             ):
                 loaded, package = forecasting._load(path)
                 self.assertIsInstance(loaded, TerraLSTM)
@@ -112,6 +113,71 @@ class TerraLSTMTests(unittest.TestCase):
             logits = model(*model_inputs(config, "cuda"))
         self.assertEqual(logits.device.type, "cuda")
         self.assertEqual(logits.shape, (2, config["forecast_horizon"], 4))
+
+
+class CheckpointCacheTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("_model", "_pkg", "_model_path"):
+            self.enterContext(patch.object(forecasting, name, None))
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.directory = Path(directory)
+        self.config = checkpoint_config()
+
+    def save_checkpoint(self, filename, weight):
+        model = TerraLSTM(self.config)
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.fill_(weight)
+        path = self.directory / filename
+        torch.save({"config": self.config, "model_state": model.state_dict()}, path)
+        return path, model
+
+    def test_equivalent_paths_reuse_model_without_loading_again(self):
+        path, _ = self.save_checkpoint("model.pt", 0.1)
+        model, package = forecasting._load(path)
+        equivalent_path = path.parent / ".." / path.parent.name / path.name
+        with patch.object(forecasting.torch, "load") as load:
+            cached_model, cached_package = forecasting._load(str(equivalent_path))
+        load.assert_not_called()
+        self.assertIs(cached_model, model)
+        self.assertIs(cached_package, package)
+
+    def test_switching_paths_loads_requested_weights(self):
+        first_path, _ = self.save_checkpoint("first.pt", 0.1)
+        second_path, expected = self.save_checkpoint("second.pt", 0.2)
+        first_model, first_package = forecasting._load(first_path)
+        second_model, second_package = forecasting._load(second_path)
+        self.assertIsNot(second_model, first_model)
+        self.assertIsNot(second_package, first_package)
+        self.assertEqual(forecasting._model_path, second_path.resolve())
+        for name, tensor in expected.state_dict().items():
+            torch.testing.assert_close(
+                second_model.state_dict()[name], tensor, rtol=0, atol=0
+            )
+        reloaded_model, _ = forecasting._load(first_path)
+        torch.testing.assert_close(
+            reloaded_model.input_proj.weight,
+            first_model.input_proj.weight,
+            rtol=0,
+            atol=0,
+        )
+
+    def test_failed_load_preserves_previous_cache(self):
+        path, _ = self.save_checkpoint("valid.pt", 0.1)
+        model, package = forecasting._load(path)
+        invalid_path = self.directory / "invalid.pt"
+        torch.save({"config": self.config, "model_state": {}}, invalid_path)
+        for failed_path, error in (
+            (self.directory / "missing.pt", FileNotFoundError),
+            (invalid_path, RuntimeError),
+        ):
+            with self.subTest(path=failed_path):
+                with self.assertRaises(error):
+                    forecasting._load(failed_path)
+                self.assertEqual(forecasting._model_path, path.resolve())
+                cached_model, cached_package = forecasting._load(path)
+                self.assertIs(cached_model, model)
+                self.assertIs(cached_package, package)
 
 
 if __name__ == "__main__":
