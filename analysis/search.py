@@ -245,7 +245,7 @@ def main():
 
     # If text search doesn't return many results, try nearby search
     if len(results) < 5:
-        print(f"   Trying nearby search...")
+        print("   Trying nearby search...")
         nearby_results = searcher.search_places_nearby(
             category, county_data["location"], radius=30000
         )

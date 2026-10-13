@@ -5,11 +5,9 @@ import argparse
 import pandas as pd
 import numpy as np
 import warnings
-import sys
+from survival_base_rates import compute_survival_probability, init_survival_model
 
 warnings.filterwarnings("ignore")
-
-from survival_base_rates import compute_survival_probability, init_survival_model
 
 CURRENT_YEAR = 2025
 BASE_DATA_YEAR = 2023
@@ -268,7 +266,7 @@ def print_summary(df: pd.DataFrame, sector: str, horizon: str, top_n: int = 10):
             f"{row.get('tier', ''):<16}  {pop_str:>10}"
         )
 
-    print(f"\n  BOTTOM 5:")
+    print("\n  BOTTOM 5:")
     print(f"  {'-' * 75}")
     for _, row in df.tail(5).iterrows():
         if row["status"] == "ok":

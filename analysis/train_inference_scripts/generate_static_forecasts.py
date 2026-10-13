@@ -13,14 +13,12 @@ Usage:
 """
 
 import argparse
-import torch
 import pandas as pd
 import numpy as np
 import warnings
+from lstm_forecaster import _load, forecast_multiple_horizons
 
 warnings.filterwarnings("ignore")
-
-from lstm_forecaster import _load, forecast_multiple_horizons
 
 HORIZONS = ["1y", "3y", "5y"]
 BASE_YEAR = 2023

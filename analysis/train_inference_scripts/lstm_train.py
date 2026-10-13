@@ -23,10 +23,9 @@ import pandas as pd
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import classification_report, confusion_matrix, f1_score
+from sklearn.metrics import confusion_matrix, f1_score
 import warnings
 
 warnings.filterwarnings("ignore")
@@ -1548,12 +1547,11 @@ for sector in SECTOR_COLS:
 overall_f1 = f1_score(all_true, all_pred, average="macro", zero_division=0)
 overall_acc = np.mean(np.array(all_true) == np.array(all_pred))
 print(f"\n  Overall  F1={overall_f1:.3f}  Acc={overall_acc:.3f}")
-print(f"\n  Confusion matrix (all sectors):")
+print("\n  Confusion matrix (all sectors):")
 print(confusion_matrix(all_true, all_pred))
 print(f"  Classes: {CLASS_LABELS}")
 
 # Binary eval (growing vs. not growing)
-from sklearn.metrics import roc_auc_score
 
 y_true_arr = np.array(all_true)
 y_pred_arr = np.array(all_pred)
@@ -1574,7 +1572,7 @@ print(binary_cm)
 
 eval_df = pd.DataFrame(eval_results).T.sort_values("F1_macro", ascending=False)
 eval_df.to_csv("lstm_eval_v2.csv")
-print(f"\n✓ Eval saved to lstm_eval_v2.csv")
+print("\n✓ Eval saved to lstm_eval_v2.csv")
 
 # save
 print("\nSaving...")
