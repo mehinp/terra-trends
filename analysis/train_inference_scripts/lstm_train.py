@@ -19,16 +19,28 @@ Output:
   lstm_eval_v2.csv  — per-sector classification metrics
 """
 
-import pandas as pd
+import warnings
+
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
-from torch.utils.data import Dataset, DataLoader
-from sklearn.preprocessing import StandardScaler
+from torch.utils.data import DataLoader
 from sklearn.metrics import confusion_matrix, f1_score
-import warnings
+
 from geography import GA_NEIGHBORS
 from model import TerraLSTM
+from preprocessing import (
+    CLASS_BINS,
+    CLASS_GROWTH_RATES,
+    CLASS_LABELS,
+    MACRO_FEATURES,
+    SECTOR_COLS,
+    SECTOR_TO_QCEW,
+    TerraDataset,
+    build_samples,
+    prepare_data,
+)
 
 warnings.filterwarnings("ignore")
 
@@ -49,370 +61,20 @@ YEAR_EMB_DIM = 4
 WEIGHT_DECAY = 1e-4
 N_NEIGHBORS = 3
 
-# Class bins applied to RAW (un-normalized) rolling-avg growth rates
-CLASS_BINS = [-np.inf, -0.05, 0.05, 0.20, np.inf]
-CLASS_LABELS = ["shrinking", "flat", "moderate", "strong"]
-
-
-CLASS_GROWTH_RATES = {
-    0: -0.05,  # shrinking sector growth → business ~-5%/yr
-    1: 0.02,  # flat sector → business ~+2%/yr (roughly inflation)
-    2: 0.06,  # moderate sector growth → business ~+6%/yr
-    3: 0.12,  # strong sector growth → business ~+12%/yr
-    # 3-year compounded: -14% / +6% / +19% / +40%
-}
-
-MACRO_FEATURES = [
-    "Unemployment_Rate",
-    "Per_Capita_Personal_Income",
-    "Real_GDP",
-    "Percent_Change_Real_GDP",
-    "Bachelor_Degree_or_Higher_Pct",
-]
-
-SECTOR_COLS = [
-    "Accommodation and food services",
-    "Administrative and support and waste management and remediation services",
-    "Agriculture, forestry, fishing and hunting",
-    "Arts, entertainment, and recreation",
-    "Construction",
-    "Durable goods manufacturing",
-    "Educational services",
-    "Finance and insurance",
-    "Government and government enterprises",
-    "Health care and social assistance",
-    "Information",
-    "Natural resources and mining",
-    "Nondurable goods manufacturing",
-    "Other services (except government and government enterprises)",
-    "Professional and business services",
-    "Real estate and rental and leasing",
-    "Retail trade",
-    "Transportation and warehousing",
-    "Utilities",
-    "Wholesale trade",
-]
-
-# Maps BEA sector name → QCEW column prefix
-# Sectors with no QCEW coverage get None (will use 0.0 at input time)
-SECTOR_TO_QCEW = {
-    "Accommodation and food services": "accom",
-    "Administrative and support and waste management and remediation services": "admin",
-    "Agriculture, forestry, fishing and hunting": None,
-    "Arts, entertainment, and recreation": "arts",
-    "Construction": "const",
-    "Durable goods manufacturing": None,
-    "Educational services": "edu",
-    "Finance and insurance": "finance",
-    "Government and government enterprises": "govt",
-    "Health care and social assistance": "health",
-    "Information": "info",
-    "Natural resources and mining": None,
-    "Nondurable goods manufacturing": None,
-    "Other services (except government and government enterprises)": "other_svc",
-    "Professional and business services": "professional",
-    "Real estate and rental and leasing": "realestate",
-    "Retail trade": "retail",
-    "Transportation and warehousing": "transport",
-    "Utilities": "utilities",
-    "Wholesale trade": "wholesale",
-}
-
+warnings.simplefilter("ignore")
 torch.manual_seed(SEED)
 np.random.seed(SEED)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"\nDevice: {device}")
-
-# -------------------------------------------------------------------
-# Load & preprocess
-# -------------------------------------------------------------------
-print("\nLoading data...")
-df = pd.read_csv(
-    "data/merged_data_v2.csv"
-)  # includes QCEW employment+wage growth rates.sort_values(["County", "Year"])
-
-counties = sorted(df["County"].unique())
-fips_list = sorted(df["GeoID"].unique())
-county2idx = {c: i for i, c in enumerate(counties)}
-fips2idx = {f: i for i, f in enumerate(fips_list)}
-fips2county = dict(zip(df["GeoID"], df["County"]))
-county2fips = {v: k for k, v in fips2county.items()}
-
-years = sorted(df["Year"].unique())
-year2idx = {y: i for i, y in enumerate(years)}
-N_YEARS = len(years)
-N_COUNTIES = len(counties)
-N_SECTORS = len(SECTOR_COLS)
-
-print(f"✓ {N_COUNTIES} counties, {N_SECTORS} sectors, {N_YEARS}")
-
-# -------------------------------------------------------------------
-# FIX 1: Winsorize per-sector at p2/p98 BEFORE any other processing
-# This prevents extreme rural-county outliers (e.g. Agriculture 429%)
-# from distorting scalers and neighbor features.
-# Labels and inputs both use winsorized values.
-# -------------------------------------------------------------------
-print("\nWinsorizing outliers (p2/p98 per sector)...")
-df_wins = df.copy()
-sector_winsor_bounds = {}
-for sector in SECTOR_COLS:
-    vals = df_wins[sector].dropna()
-    lo = np.percentile(vals, 2)
-    hi = np.percentile(vals, 98)
-    sector_winsor_bounds[sector] = (lo, hi)
-    df_wins[sector] = df_wins[sector].clip(lo, hi)
-
-# -------------------------------------------------------------------
-# Compute 3-year rolling average growth rates on winsorized values
-# -------------------------------------------------------------------
-print("Computing 3yr rolling averages...")
-rolling_df = df_wins.copy()
-for sector in SECTOR_COLS:
-    for county in counties:
-        mask = rolling_df["County"] == county
-        rolling_df.loc[mask, sector] = (
-            rolling_df.loc[mask, sector].rolling(3, min_periods=2).mean()
-        )
-
-# -------------------------------------------------------------------
-# Per-sector scalers (fit on winsorized raw values for input features)
-# -------------------------------------------------------------------
-print("Fitting scalers...")
-sector_scalers = {}
-for sector in SECTOR_COLS:
-    vals = df_wins[sector].dropna().values.reshape(-1, 1)
-    scaler = StandardScaler()
-    scaler.fit(vals)
-    sector_scalers[sector] = scaler
-
-macro_scalers = {}
-for feat in MACRO_FEATURES:
-    vals = df[feat].dropna().values.reshape(-1, 1)
-    scaler = StandardScaler()
-    scaler.fit(vals)
-    macro_scalers[feat] = scaler
-
-# -------------------------------------------------------------------
-# Imputation (on winsorized data)
-# -------------------------------------------------------------------
-print("Imputing...")
-df_imp = df_wins.copy()
-rolling_imp = rolling_df.copy()
-
-for sector in SECTOR_COLS:
-    for county in counties:
-        mask = df_imp["County"] == county
-        df_imp.loc[mask, sector] = df_imp.loc[mask, sector].ffill().bfill()
-        rolling_imp.loc[mask, sector] = rolling_imp.loc[mask, sector].ffill().bfill()
-    df_imp[sector] = df_imp[sector].fillna(df_imp[sector].mean())
-    rolling_imp[sector] = rolling_imp[sector].fillna(rolling_imp[sector].mean())
-
-for feat in MACRO_FEATURES:
-    for county in counties:
-        mask = df_imp["County"] == county
-        df_imp.loc[mask, feat] = df_imp.loc[mask, feat].ffill().bfill()
-    df_imp[feat] = df_imp[feat].fillna(df_imp[feat].mean())
-
-
-# Build arrays
-# sector_arr    [N_COUNTIES, N_YEARS, N_SECTORS] — normalized raw growth rates
-# rolling_arr   [N_COUNTIES, N_YEARS, N_SECTORS] — normalized 3yr rolling avg
-# macro_arr     [N_COUNTIES, N_YEARS, N_MACRO]
-# label_arr     [N_COUNTIES, N_YEARS, N_SECTORS] — class labels 0-3
-#
-sector_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.float32)
-rolling_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.float32)
-macro_arr = np.zeros((N_COUNTIES, N_YEARS, len(MACRO_FEATURES)), dtype=np.float32)
-label_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.int64)
-
-for county in counties:
-    ci = county2idx[county]
-    cdf = df_imp[df_imp["County"] == county].sort_values("Year")
-    crdf = rolling_imp[rolling_imp["County"] == county].sort_values("Year")
-
-    for year in years:
-        yi = year2idx[year]
-        row = cdf[cdf["Year"] == year]
-        rrow = crdf[crdf["Year"] == year]
-        if row.empty:
-            continue
-
-        for si, sector in enumerate(SECTOR_COLS):
-            raw = row[sector].values[0]
-            rol = rrow[sector].values[0]  # raw rolling-avg growth rate
-
-            # Input features: normalize for LSTM
-            sector_arr[ci, yi, si] = sector_scalers[sector].transform([[raw]])[0][0]
-            rolling_arr[ci, yi, si] = sector_scalers[sector].transform([[rol]])[0][0]
-
-            # CLASS_BINS[-inf, -0.05, 0.05, 0.20, +inf] are growth-rate thresholds
-            label_arr[ci, yi, si] = np.searchsorted(CLASS_BINS[1:-1], rol)
-
-        for fi, feat in enumerate(MACRO_FEATURES):
-            raw = row[feat].values[0]
-            macro_arr[ci, yi, fi] = macro_scalers[feat].transform([[raw]])[0][0]
-
-print(f"✓ Arrays: sector={sector_arr.shape}, labels={label_arr.shape}")
-
-# -------------------------------------------------------------------
-# QCEW arrays: employment_growth_rate and wage_growth_rate per sector
-# Shape: [N_COUNTIES, N_YEARS, N_SECTORS, 2]
-# For sectors with no QCEW coverage, values stay 0.0
-# -------------------------------------------------------------------
-print("Building QCEW arrays...")
-qcew_scalers = {}  # key: (sector, feature_type) → StandardScaler
-qcew_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS, 2), dtype=np.float32)
-
-for si, sector in enumerate(SECTOR_COLS):
-    prefix = SECTOR_TO_QCEW.get(sector)
-    if prefix is None:
-        continue  # stays 0.0
-
-    emp_col = f"{prefix}_employment_growth_rate"
-    wage_col = f"{prefix}_wage_growth_rate"
-
-    # Fit scalers on non-null values
-    for feat_idx, col in enumerate([emp_col, wage_col]):
-        vals = df[col].dropna().values.reshape(-1, 1)
-        scaler = StandardScaler()
-        scaler.fit(vals)
-        qcew_scalers[(sector, feat_idx)] = scaler
-
-    # Impute: ffill/bfill within county, then global mean
-    df_qcew = df.copy()
-    for col in [emp_col, wage_col]:
-        for county in counties:
-            mask = df_qcew["County"] == county
-            df_qcew.loc[mask, col] = df_qcew.loc[mask, col].ffill().bfill()
-        df_qcew[col] = df_qcew[col].fillna(df_qcew[col].mean())
-
-    # Fill array
-    for county in counties:
-        ci = county2idx[county]
-        cdf = df_qcew[df_qcew["County"] == county].sort_values("Year")
-        for year in years:
-            yi = year2idx[year]
-            row = cdf[cdf["Year"] == year]
-            if row.empty:
-                continue
-            for feat_idx, col in enumerate([emp_col, wage_col]):
-                raw = row[col].values[0]
-                norm = qcew_scalers[(sector, feat_idx)].transform([[raw]])[0][0]
-                qcew_arr[ci, yi, si, feat_idx] = norm
-
-print(f"✓ QCEW array built: {qcew_arr.shape}")
-
-# Verify corrected label distribution
-all_labels = label_arr.flatten()
-class_counts = np.bincount(all_labels, minlength=N_CLASSES).astype(int)
-for i, (label, count) in enumerate(zip(CLASS_LABELS, class_counts)):
-    print(f"  {label}: {count:,} ({count / len(all_labels) * 100:.1f}%)")
-
-# -------------------------------------------------------------------
-# Neighbor feature lookup
-# -------------------------------------------------------------------
-fips2ci = {}
-for county in counties:
-    fips = county2fips.get(county)
-    if fips:
-        fips2ci[fips] = county2idx[county]
-
-
-def get_neighbor_avg(ci, si, yi, n=N_NEIGHBORS):
-    county = counties[ci]
-    fips = county2fips.get(county)
-    if not fips:
-        return 0.0
-    neighbor_fips = GA_NEIGHBORS.get(fips, [])
-    vals = []
-    for nf in neighbor_fips[:n]:
-        nci = fips2ci.get(nf)
-        if nci is not None:
-            vals.append(sector_arr[nci, yi, si])
-    return float(np.mean(vals)) if vals else 0.0
-
-
-# class weights
-class_counts_float = np.bincount(all_labels, minlength=N_CLASSES).astype(float)
-class_weights = torch.tensor(
-    1.0 / (class_counts_float / class_counts_float.sum()), dtype=torch.float32
-)
-class_weights = class_weights / class_weights.sum() * N_CLASSES
-print(f"\nClass weights: {class_weights.numpy().round(3)}")
-
-# Dataset
-INPUT_SIZE = (
-    len(MACRO_FEATURES) + 1 + 1 + 1 + 2
-)  # macro + sector + neighbor + mask + qcew(emp,wage)
-
-
-class TerraDataset(Dataset):
-    def __init__(self, samples):
-        self.samples = samples
-
-    def __len__(self):
-        return len(self.samples)
-
-    def __getitem__(self, idx):
-        ci, si, yi_start, x_seq, y_labels = self.samples[idx]
-        return (
-            torch.tensor(ci, dtype=torch.long),
-            torch.tensor(si, dtype=torch.long),
-            torch.tensor(yi_start, dtype=torch.long),
-            torch.tensor(x_seq, dtype=torch.float32),
-            torch.tensor(y_labels, dtype=torch.long),
-        )
-
-
-def build_samples(split="train"):
-    samples = []
-    max_start = N_YEARS - SEQ_LEN - FORECAST_HORIZON
-
-    for ci in range(N_COUNTIES):
-        for si in range(N_SECTORS):
-            for t in range(max_start + 1):
-                target_start = t + SEQ_LEN
-
-                target_year = years[target_start]
-
-                if split == "train" and target_year <= 2018:
-                    pass
-                elif split == "val" and target_year == 2019:
-                    pass
-                elif split == "test" and target_year >= 2020:
-                    pass
-                else:
-                    continue
-
-                x_seq = []
-                for ti in range(t, t + SEQ_LEN):
-                    macro_vec = macro_arr[ci, ti, :].tolist()
-                    sector_val = float(sector_arr[ci, ti, si])
-                    neighbor_val = get_neighbor_avg(ci, si, ti)
-                    imputed_mask = 0.0
-                    # QCEW: employment_growth_rate and wage_growth_rate for this sector
-                    qcew_emp = float(qcew_arr[ci, ti, si, 0])
-                    qcew_wage = float(qcew_arr[ci, ti, si, 1])
-                    x_seq.append(
-                        macro_vec
-                        + [sector_val, neighbor_val, imputed_mask, qcew_emp, qcew_wage]
-                    )
-
-                y_labels = label_arr[
-                    ci, target_start : target_start + FORECAST_HORIZON, si
-                ]
-                if len(y_labels) < FORECAST_HORIZON:
-                    continue
-
-                samples.append((ci, si, t, np.array(x_seq, dtype=np.float32), y_labels))
-
-    return samples
-
+data = prepare_data("data/merged_data_v2.csv", n_classes=N_CLASSES)
 
 print("\nBuilding datasets")
-train_samples = build_samples("train")
-val_samples = build_samples("val")
-test_samples = build_samples("test")
+sample_options = dict(
+    seq_len=SEQ_LEN, forecast_horizon=FORECAST_HORIZON, n_neighbors=N_NEIGHBORS
+)
+train_samples = build_samples(data, "train", **sample_options)
+val_samples = build_samples(data, "val", **sample_options)
+test_samples = build_samples(data, "test", **sample_options)
 
 print(f"  Train: {len(train_samples):,}")
 print(f"  Val:   {len(val_samples):,}")
@@ -422,15 +84,23 @@ if len(val_samples) == 0 or len(test_samples) == 0:
     raise ValueError("Empty split — check SEQ_LEN + FORECAST_HORIZON vs N_YEARS")
 
 train_loader = DataLoader(
-    TerraDataset(train_samples), batch_size=BATCH_SIZE, shuffle=True, num_workers=0
+    TerraDataset(train_samples),
+    batch_size=BATCH_SIZE,
+    shuffle=True,
+    num_workers=0,
 )
 val_loader = DataLoader(
-    TerraDataset(val_samples), batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+    TerraDataset(val_samples),
+    batch_size=BATCH_SIZE,
+    shuffle=False,
+    num_workers=0,
 )
 test_loader = DataLoader(
-    TerraDataset(test_samples), batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+    TerraDataset(test_samples),
+    batch_size=BATCH_SIZE,
+    shuffle=False,
+    num_workers=0,
 )
-
 
 # Model configuration is also stored in the checkpoint.
 model_config = {
@@ -440,20 +110,19 @@ model_config = {
     "sector_emb_dim": SECTOR_EMB_DIM,
     "county_emb_dim": COUNTY_EMB_DIM,
     "year_emb_dim": YEAR_EMB_DIM,
-    "input_size": INPUT_SIZE,
+    "input_size": data.input_size,
     "forecast_horizon": FORECAST_HORIZON,
     "seq_len": SEQ_LEN,
-    "n_sectors": N_SECTORS,
-    "n_counties": N_COUNTIES,
-    "n_years": N_YEARS,
+    "n_sectors": len(SECTOR_COLS),
+    "n_counties": len(data.counties),
+    "n_years": len(data.years),
     "n_classes": N_CLASSES,
 }
-
 
 model = TerraLSTM(model_config).to(device)
 optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
-criterion = nn.CrossEntropyLoss(weight=class_weights.to(device))
+criterion = nn.CrossEntropyLoss(weight=data.class_weights.to(device))
 
 total_params = sum(p.numel() for p in model.parameters())
 print(f"\n✓ Model: {total_params:,} parameters")
@@ -595,7 +264,6 @@ print(f"  Acc_binary = {binary_acc:.3f}")
 print("  Confusion matrix:")
 print(binary_cm)
 
-
 eval_df = pd.DataFrame(eval_results).T.sort_values("F1_macro", ascending=False)
 eval_df.to_csv("lstm_eval_v2.csv")
 print("\n✓ Eval saved to lstm_eval_v2.csv")
@@ -608,20 +276,20 @@ torch.save(
         "config": model_config,
         "sector_cols": SECTOR_COLS,
         "macro_features": MACRO_FEATURES,
-        "county2idx": county2idx,
+        "county2idx": data.county2idx,
         "sector2idx": {s: i for i, s in enumerate(SECTOR_COLS)},
-        "year2idx": year2idx,
-        "county2fips": county2fips,
+        "year2idx": data.year2idx,
+        "county2fips": data.county2fips,
         "ga_neighbors": GA_NEIGHBORS,
-        "sector_scalers": sector_scalers,
-        "macro_scalers": macro_scalers,
-        "sector_winsor_bounds": sector_winsor_bounds,
-        "qcew_scalers": qcew_scalers,
+        "sector_scalers": data.sector_scalers,
+        "macro_scalers": data.macro_scalers,
+        "sector_winsor_bounds": data.sector_winsor_bounds,
+        "qcew_scalers": data.qcew_scalers,
         "sector_to_qcew": SECTOR_TO_QCEW,
         "class_bins": CLASS_BINS,
         "class_labels": CLASS_LABELS,
         "class_growth_rates": CLASS_GROWTH_RATES,
-        "years": years,
+        "years": data.years,
         "model_version": "terratrends_lstm_v2_fixed",
     },
     "lstm_model_v2.pt",
