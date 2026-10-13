@@ -21,6 +21,7 @@ Changes vs original:
 """
 
 import torch
+from pathlib import Path
 from .model import TerraLSTM
 import numpy as np
 import pandas as pd
@@ -30,14 +31,16 @@ warnings.filterwarnings("ignore")
 
 _pkg = None
 _model = None
+_model_path = None
 
 
-def _load(model_path: str = "lstm_model_v2.pt"):
-    global _pkg, _model
-    if _model is not None:
+def _load(model_path: str | Path = "lstm_model_v2.pt"):
+    global _pkg, _model, _model_path
+    path = Path(model_path).resolve()
+    if _model is not None and _model_path == path:
         return _model, _pkg
 
-    pkg = torch.load(model_path, map_location="cpu", weights_only=False)
+    pkg = torch.load(path, map_location="cpu", weights_only=False)
     cfg = pkg["config"]
 
     m = TerraLSTM(cfg)
@@ -46,6 +49,7 @@ def _load(model_path: str = "lstm_model_v2.pt"):
 
     _pkg = pkg
     _model = m
+    _model_path = path
     return m, pkg
 
 
