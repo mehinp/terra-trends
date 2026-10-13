@@ -34,6 +34,7 @@ Usage:
 import numpy as np
 import pandas as pd
 import warnings
+
 warnings.filterwarnings("ignore")
 
 # -------------------------------------------------------------------
@@ -42,46 +43,54 @@ warnings.filterwarnings("ignore")
 # Source: BLS Table 7, cohorts 2000-2019 average
 # -------------------------------------------------------------------
 SURVIVAL_RATES = {
-    "Accommodation and food services":                                          {"1y": 0.79, "3y": 0.54, "5y": 0.41},
-    "Administrative and support and waste management and remediation services": {"1y": 0.81, "3y": 0.57, "5y": 0.44},
-    "Agriculture, forestry, fishing and hunting":                               {"1y": 0.85, "3y": 0.65, "5y": 0.53},
-    "Arts, entertainment, and recreation":                                      {"1y": 0.80, "3y": 0.55, "5y": 0.42},
-    "Construction":                                                             {"1y": 0.80, "3y": 0.55, "5y": 0.42},
-    "Durable goods manufacturing":                                              {"1y": 0.83, "3y": 0.61, "5y": 0.49},
-    "Educational services":                                                     {"1y": 0.84, "3y": 0.63, "5y": 0.51},
-    "Finance and insurance":                                                    {"1y": 0.84, "3y": 0.63, "5y": 0.50},
-    "Government and government enterprises":                                    {"1y": 0.95, "3y": 0.88, "5y": 0.82},
-    "Health care and social assistance":                                        {"1y": 0.85, "3y": 0.65, "5y": 0.53},
-    "Information":                                                              {"1y": 0.79, "3y": 0.53, "5y": 0.40},
-    "Natural resources and mining":                                             {"1y": 0.83, "3y": 0.61, "5y": 0.48},
-    "Nondurable goods manufacturing":                                           {"1y": 0.82, "3y": 0.59, "5y": 0.47},
-    "Other services (except government and government enterprises)":            {"1y": 0.81, "3y": 0.57, "5y": 0.44},
-    "Private industries":                                                       {"1y": 0.81, "3y": 0.57, "5y": 0.44},
-    "Professional and business services":                                       {"1y": 0.82, "3y": 0.59, "5y": 0.47},
-    "Real estate and rental and leasing":                                       {"1y": 0.82, "3y": 0.60, "5y": 0.47},
-    "Retail trade":                                                             {"1y": 0.79, "3y": 0.54, "5y": 0.41},
-    "Transportation and warehousing":                                           {"1y": 0.81, "3y": 0.57, "5y": 0.44},
-    "Utilities":                                                                {"1y": 0.88, "3y": 0.71, "5y": 0.59},
-    "Wholesale trade":                                                          {"1y": 0.82, "3y": 0.60, "5y": 0.48},
+    "Accommodation and food services": {"1y": 0.79, "3y": 0.54, "5y": 0.41},
+    "Administrative and support and waste management and remediation services": {
+        "1y": 0.81,
+        "3y": 0.57,
+        "5y": 0.44,
+    },
+    "Agriculture, forestry, fishing and hunting": {"1y": 0.85, "3y": 0.65, "5y": 0.53},
+    "Arts, entertainment, and recreation": {"1y": 0.80, "3y": 0.55, "5y": 0.42},
+    "Construction": {"1y": 0.80, "3y": 0.55, "5y": 0.42},
+    "Durable goods manufacturing": {"1y": 0.83, "3y": 0.61, "5y": 0.49},
+    "Educational services": {"1y": 0.84, "3y": 0.63, "5y": 0.51},
+    "Finance and insurance": {"1y": 0.84, "3y": 0.63, "5y": 0.50},
+    "Government and government enterprises": {"1y": 0.95, "3y": 0.88, "5y": 0.82},
+    "Health care and social assistance": {"1y": 0.85, "3y": 0.65, "5y": 0.53},
+    "Information": {"1y": 0.79, "3y": 0.53, "5y": 0.40},
+    "Natural resources and mining": {"1y": 0.83, "3y": 0.61, "5y": 0.48},
+    "Nondurable goods manufacturing": {"1y": 0.82, "3y": 0.59, "5y": 0.47},
+    "Other services (except government and government enterprises)": {
+        "1y": 0.81,
+        "3y": 0.57,
+        "5y": 0.44,
+    },
+    "Private industries": {"1y": 0.81, "3y": 0.57, "5y": 0.44},
+    "Professional and business services": {"1y": 0.82, "3y": 0.59, "5y": 0.47},
+    "Real estate and rental and leasing": {"1y": 0.82, "3y": 0.60, "5y": 0.47},
+    "Retail trade": {"1y": 0.79, "3y": 0.54, "5y": 0.41},
+    "Transportation and warehousing": {"1y": 0.81, "3y": 0.57, "5y": 0.44},
+    "Utilities": {"1y": 0.88, "3y": 0.71, "5y": 0.59},
+    "Wholesale trade": {"1y": 0.82, "3y": 0.60, "5y": 0.48},
 }
 DEFAULT_SURVIVAL = {"1y": 0.81, "3y": 0.57, "5y": 0.44}
 
 AGE_MULTIPLIERS = {
-    (0,   1):  1.00,
-    (2,   3):  1.08,
-    (4,   5):  1.14,
-    (6,  10):  1.20,
-    (11, 20):  1.28,
+    (0, 1): 1.00,
+    (2, 3): 1.08,
+    (4, 5): 1.14,
+    (6, 10): 1.20,
+    (11, 20): 1.28,
     (21, 999): 1.35,
 }
 
 SIZE_MULTIPLIERS = {
-    (1,    4):     0.90,
-    (5,   19):     1.00,
-    (20,  49):     1.08,
-    (50,  99):     1.14,
-    (100, 249):    1.20,
-    (250, 999):    1.26,
+    (1, 4): 0.90,
+    (5, 19): 1.00,
+    (20, 49): 1.08,
+    (50, 99): 1.14,
+    (100, 249): 1.20,
+    (250, 999): 1.26,
     (1000, 99999): 1.32,
 }
 
@@ -99,6 +108,7 @@ def _get_range_multiplier(value: float, lookup: dict) -> float:
 # NaN / missing -> returns 1.0 (neutral, no adjustment)
 # All outputs are clipped to prevent any single signal from dominating.
 # -------------------------------------------------------------------
+
 
 def _emp_trend_mult(emp_trend_3yr) -> float:
     """
@@ -185,47 +195,54 @@ class SurvivalModel:
         Called once at load time.
         """
         long = pd.read_csv(qcew_path)
-        md   = pd.read_csv(merged_path)
+        md = pd.read_csv(merged_path)
 
         # Merge PCI from merged_data
         pci_df = md[["GeoID", "Year", "Per_Capita_Personal_Income"]].drop_duplicates()
-        long   = long.merge(pci_df, on=["GeoID", "Year"], how="left")
+        long = long.merge(pci_df, on=["GeoID", "Year"], how="left")
 
         long = long.sort_values(["GeoID", "Sector", "Year"]).reset_index(drop=True)
 
         # Signal 1: 3yr rolling avg employment growth
-        long["emp_trend_3yr"] = (
-            long.groupby(["GeoID", "Sector"])["employment_growth_rate"]
-            .transform(lambda x: x.rolling(3, min_periods=2).mean())
-        )
+        long["emp_trend_3yr"] = long.groupby(["GeoID", "Sector"])[
+            "employment_growth_rate"
+        ].transform(lambda x: x.rolling(3, min_periods=2).mean())
 
         # Signal 2: wage ratio vs state sector median
-        state_med_wage = long.groupby(["Sector", "Year"])["avg_wage_per_employee"].transform("median")
+        state_med_wage = long.groupby(["Sector", "Year"])[
+            "avg_wage_per_employee"
+        ].transform("median")
         long["wage_ratio"] = long["avg_wage_per_employee"] / state_med_wage
 
         # Signal 3: PCI ratio vs state median
         state_med_pci = md.groupby("Year")["Per_Capita_Personal_Income"].median()
         long["pci_median"] = long["Year"].map(state_med_pci)
-        long["pci_ratio"]  = long["Per_Capita_Personal_Income"] / long["pci_median"]
+        long["pci_ratio"] = long["Per_Capita_Personal_Income"] / long["pci_median"]
 
         # Signal 4: saturation (establishments per 10k pop)
         pop_df = md[["GeoID", "Year", "TOT_POP"]].drop_duplicates()
-        long   = long.merge(pop_df, on=["GeoID", "Year"], how="left")
-        long["estabs_per_10k"]  = long["avg_establishments"] / (long["TOT_POP"] / 10_000)
-        state_med_sat           = long.groupby(["Sector", "Year"])["estabs_per_10k"].transform("median")
+        long = long.merge(pop_df, on=["GeoID", "Year"], how="left")
+        long["estabs_per_10k"] = long["avg_establishments"] / (long["TOT_POP"] / 10_000)
+        state_med_sat = long.groupby(["Sector", "Year"])["estabs_per_10k"].transform(
+            "median"
+        )
         long["saturation_ratio"] = long["estabs_per_10k"] / state_med_sat
 
         # Signal 5: employment volatility (5yr rolling std)
-        long["emp_volatility"] = (
-            long.groupby(["GeoID", "Sector"])["employment_growth_rate"]
-            .transform(lambda x: x.rolling(5, min_periods=3).std())
-        )
+        long["emp_volatility"] = long.groupby(["GeoID", "Sector"])[
+            "employment_growth_rate"
+        ].transform(lambda x: x.rolling(5, min_periods=3).std())
 
         # Keep only the columns needed for lookup
         keep = [
-            "County", "Sector", "Year",
-            "emp_trend_3yr", "wage_ratio", "pci_ratio",
-            "saturation_ratio", "emp_volatility",
+            "County",
+            "Sector",
+            "Year",
+            "emp_trend_3yr",
+            "wage_ratio",
+            "pci_ratio",
+            "saturation_ratio",
+            "emp_volatility",
         ]
         return long[keep].copy()
 
@@ -236,25 +253,29 @@ class SurvivalModel:
         Falls back gracefully if data is missing.
         """
         df = self._signals
-        mask = (df["County"] == county) & (df["Sector"] == sector) & (df["Year"] <= forecast_year)
-        sub  = df[mask].sort_values("Year")
+        mask = (
+            (df["County"] == county)
+            & (df["Sector"] == sector)
+            & (df["Year"] <= forecast_year)
+        )
+        sub = df[mask].sort_values("Year")
 
         if sub.empty:
             # Sector not in QCEW (Agriculture, Mining, Durable/Nondurable Mfg)
             # Fall back to county-level PCI signal only
             pci_mask = (df["County"] == county) & (df["Year"] <= forecast_year)
-            pci_sub  = df[pci_mask].sort_values("Year")
+            pci_sub = df[pci_mask].sort_values("Year")
             if not pci_sub.empty:
                 return {"pci_ratio": pci_sub["pci_ratio"].iloc[-1]}
             return {}
 
         row = sub.iloc[-1]
         return {
-            "emp_trend_3yr":    row["emp_trend_3yr"],
-            "wage_ratio":       row["wage_ratio"],
-            "pci_ratio":        row["pci_ratio"],
+            "emp_trend_3yr": row["emp_trend_3yr"],
+            "wage_ratio": row["wage_ratio"],
+            "pci_ratio": row["pci_ratio"],
             "saturation_ratio": row["saturation_ratio"],
-            "emp_volatility":   row["emp_volatility"],
+            "emp_volatility": row["emp_volatility"],
         }
 
     def compute(
@@ -284,31 +305,31 @@ class SurvivalModel:
         """
         # Base rate
         rates = SURVIVAL_RATES.get(sector, DEFAULT_SURVIVAL)
-        base  = rates.get(horizon, DEFAULT_SURVIVAL[horizon])
+        base = rates.get(horizon, DEFAULT_SURVIVAL[horizon])
 
         # Static business multipliers (age + size)
-        age_mult  = _get_range_multiplier(business_age_years, AGE_MULTIPLIERS)
+        age_mult = _get_range_multiplier(business_age_years, AGE_MULTIPLIERS)
         size_mult = _get_range_multiplier(employee_count, SIZE_MULTIPLIERS)
 
         # QCEW-derived county+sector signals
         signals = self._get_signals(county, sector, forecast_year)
 
-        emp_trend_m  = _emp_trend_mult(signals.get("emp_trend_3yr"))
-        wage_m       = _wage_health_mult(signals.get("wage_ratio"))
-        income_m     = _income_mult(signals.get("pci_ratio"))
+        emp_trend_m = _emp_trend_mult(signals.get("emp_trend_3yr"))
+        wage_m = _wage_health_mult(signals.get("wage_ratio"))
+        income_m = _income_mult(signals.get("pci_ratio"))
         saturation_m = _saturation_mult(signals.get("saturation_ratio"))
         volatility_m = _volatility_mult(signals.get("emp_volatility"))
 
         # Combine in logit space — prevents any combination pushing above 1.0
         logit_base = np.log(base / (1.0 - base))
-        logit_adj  = (
-            np.log(age_mult)      +
-            np.log(size_mult)     +
-            np.log(emp_trend_m)   +
-            np.log(wage_m)        +
-            np.log(income_m)      +
-            np.log(saturation_m)  +
-            np.log(volatility_m)
+        logit_adj = (
+            np.log(age_mult)
+            + np.log(size_mult)
+            + np.log(emp_trend_m)
+            + np.log(wage_m)
+            + np.log(income_m)
+            + np.log(saturation_m)
+            + np.log(volatility_m)
         )
 
         adjusted = 1.0 / (1.0 + np.exp(-(logit_base + logit_adj)))
@@ -321,6 +342,7 @@ class SurvivalModel:
 # production use (avoids reloading QCEW data on every call).
 # -------------------------------------------------------------------
 _default_model: SurvivalModel = None
+
 
 def init_survival_model(
     qcew_path: str = "data/qcew_long.csv",
