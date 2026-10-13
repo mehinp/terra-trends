@@ -107,6 +107,16 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
+Check types in the Python package and tests with:
+
+```bash
+uv run --locked pyright
+```
+
+Pyright and the pandas and scikit-learn type stubs are included in the
+development dependencies. GitHub Actions checks types before running the
+regression tests.
+
 To apply safe lint fixes and formatting locally:
 
 ```bash
