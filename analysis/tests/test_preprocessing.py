@@ -14,8 +14,11 @@ from terra_trends.preprocessing import (
     MACRO_FEATURES,
     SECTOR_COLS,
     SECTOR_TO_QCEW,
+    SplitYears,
     TerraDataset,
+    apply_statistics,
     build_samples,
+    fit_statistics,
     get_neighbor_avg,
     prepare_data,
 )
@@ -79,13 +82,13 @@ class PreprocessingTests(unittest.TestCase):
                 samples = build_samples(self.data, split)
                 self.assertGreater(len(samples), 0)
                 for county, sector, start, features, labels in samples:
-                    target_year = self.data.years[start + 10]
+                    target_years = self.data.years[start + 10 : start + 13]
                     if split == "train":
-                        self.assertLessEqual(target_year, 2018)
+                        self.assertLessEqual(max(target_years), 2018)
                     elif split == "val":
-                        self.assertEqual(target_year, 2019)
+                        self.assertEqual(max(target_years), 2019)
                     else:
-                        self.assertGreaterEqual(target_year, 2020)
+                        self.assertGreaterEqual(min(target_years), 2020)
                     self.assertEqual(features.shape, (10, self.data.input_size))
                     np.testing.assert_array_equal(
                         labels,
@@ -103,6 +106,78 @@ class PreprocessingTests(unittest.TestCase):
                 self.assertEqual(
                     get_neighbor_avg(self.data, county, sector, start, n=0), 0
                 )
+
+    def test_samples_straddling_a_boundary_belong_to_no_split(self):
+        # Targets 2018-2020 mix train and test years, so no split may use them.
+        straddling = self.data.years.index(2018) - 10
+        for split in ("train", "val", "test"):
+            starts = {sample[2] for sample in build_samples(self.data, split)}
+            self.assertNotIn(straddling, starts, split)
+
+    def test_split_years_are_configurable(self):
+        years = SplitYears(train_start=2005, train_end=2014, val_end=2015)
+        with contextlib.redirect_stdout(io.StringIO()):
+            data = prepare_data(self.path, split_years=years)
+        self.assertEqual(data.split_years, years)
+        counts = {}
+        for split in ("train", "val", "test"):
+            samples = build_samples(data, split, seq_len=5, forecast_horizon=2)
+            counts[split] = len(samples)
+            for _, _, start, _, _ in samples:
+                targets = data.years[start + 5 : start + 7]
+                if split == "train":
+                    self.assertTrue(2005 <= min(targets) and max(targets) <= 2014)
+                elif split == "val":
+                    self.assertTrue(2014 < max(targets) <= 2015)
+                else:
+                    self.assertGreater(min(targets), 2015)
+        self.assertTrue(all(counts.values()), counts)
+
+    def test_invalid_split_years_are_rejected(self):
+        for args in ((2010, 2005, 2015), (2002, 2018, 2018)):
+            with self.assertRaises(ValueError):
+                SplitYears(*args)
+
+    def test_statistics_are_learned_from_train_years_only(self):
+        changed = self.frame.copy()
+        future = changed["Year"] > 2018
+        numeric = [c for c in changed.columns if c not in ("County", "GeoID", "Year")]
+        changed.loc[future, numeric] = changed.loc[future, numeric] * 10 + 7
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            before = fit_statistics(self.frame)
+            after = fit_statistics(changed)
+            data_before = apply_statistics(self.frame, before)
+            data_after = apply_statistics(changed, after)
+
+        self.assertEqual(before.sector_winsor_bounds, after.sector_winsor_bounds)
+        self.assertEqual(before.fill_means, after.fill_means)
+        for sector in SECTOR_COLS:
+            np.testing.assert_array_equal(
+                before.sector_scalers[sector].mean_,
+                after.sector_scalers[sector].mean_,
+            )
+            np.testing.assert_array_equal(
+                before.sector_scalers[sector].scale_,
+                after.sector_scalers[sector].scale_,
+            )
+        for feature in MACRO_FEATURES:
+            np.testing.assert_array_equal(
+                before.macro_scalers[feature].mean_, after.macro_scalers[feature].mean_
+            )
+        for key, scaler in before.qcew_scalers.items():
+            np.testing.assert_array_equal(scaler.mean_, after.qcew_scalers[key].mean_)
+        np.testing.assert_array_equal(
+            data_before.class_weights, data_after.class_weights
+        )
+        # Inputs for train years are unchanged by what happens afterwards.
+        train = [i for i, y in enumerate(data_before.years) if y <= 2018]
+        for name in ("sector_arr", "macro_arr", "qcew_arr", "label_arr"):
+            np.testing.assert_array_equal(
+                getattr(data_before, name)[:, train],
+                getattr(data_after, name)[:, train],
+                name,
+            )
 
     def test_dataset_returns_training_tensor_types(self):
         samples = build_samples(self.data, "train")

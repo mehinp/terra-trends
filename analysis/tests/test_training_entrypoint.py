@@ -83,7 +83,7 @@ assert list(pathlib.Path.cwd().iterdir()) == []
         train.assert_called_once_with("custom.csv", "artifacts", 2)
 
     def test_nonpositive_epochs_are_rejected_before_preprocessing(self):
-        with patch.object(training, "prepare_data") as prepare:
+        with patch.object(training, "fit_statistics") as prepare:
             with self.assertRaisesRegex(ValueError, "positive integer"):
                 training.train(epochs=0)
         prepare.assert_not_called()
