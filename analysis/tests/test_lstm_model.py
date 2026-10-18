@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import torch
 
-from terra_trends import forecasting
+from terra_trends import forecasting, training
 from terra_trends.model import TerraLSTM
 
 
@@ -115,6 +115,34 @@ class TerraLSTMTests(unittest.TestCase):
             logits = model(*model_inputs(config, "cuda"))
         self.assertEqual(logits.device.type, "cuda")
         self.assertEqual(logits.shape, (2, config["forecast_horizon"], 4))
+
+    @unittest.skipUnless(torch.backends.mps.is_available(), "MPS is unavailable")
+    def test_mps_forward_keeps_year_indices_on_input_device(self):
+        config = checkpoint_config()
+        model = TerraLSTM(config).to("mps").eval()
+        with torch.no_grad():
+            logits = model(*model_inputs(config, "mps"))
+        self.assertEqual(logits.device.type, "mps")
+        self.assertEqual(logits.shape, (2, config["forecast_horizon"], 4))
+
+
+class SelectDeviceTests(unittest.TestCase):
+    def select(self, cuda, mps, override=None):
+        env = {"TERRA_DEVICE": override} if override else {}
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch.object(torch.cuda, "is_available", return_value=cuda),
+            patch.object(torch.backends.mps, "is_available", return_value=mps),
+        ):
+            return training.select_device().type
+
+    def test_prefers_cuda_then_mps_then_cpu(self):
+        self.assertEqual(self.select(cuda=True, mps=True), "cuda")
+        self.assertEqual(self.select(cuda=False, mps=True), "mps")
+        self.assertEqual(self.select(cuda=False, mps=False), "cpu")
+
+    def test_env_override_wins(self):
+        self.assertEqual(self.select(cuda=True, mps=True, override="cpu"), "cpu")
 
 
 class CheckpointCacheTests(unittest.TestCase):

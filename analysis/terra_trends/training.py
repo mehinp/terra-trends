@@ -20,6 +20,7 @@ Output:
 """
 
 import argparse
+import os
 from pathlib import Path
 import warnings
 
@@ -47,6 +48,20 @@ from .preprocessing import (
 
 # Config
 SEED = 42
+
+
+def select_device():
+    """Pick cuda, then mps, then cpu; TERRA_DEVICE overrides the choice."""
+    override = os.environ.get("TERRA_DEVICE")
+    if override:
+        return torch.device(override)
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 SEQ_LEN = 10
 FORECAST_HORIZON = 3
 N_CLASSES = 4
@@ -77,7 +92,7 @@ def train(
         warnings.simplefilter("ignore")
         torch.manual_seed(SEED)
         np.random.seed(SEED)
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        device = select_device()
         print(f"\nDevice: {device}")
         data = prepare_data(data_path, n_classes=N_CLASSES)
 

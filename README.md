@@ -97,6 +97,9 @@ format checks. The test job uses a macOS runner and the existing lockfile to
 avoid downloading Linux CUDA dependencies. CUDA tests are skipped when CUDA
 is unavailable.
 
+Training uses CUDA when available, then Apple MPS, then CPU. Set
+`TERRA_DEVICE=cpu` (or `cuda`/`mps`) to override the automatic choice.
+
 ### Python formatting and linting
 
 Ruff and pre-commit are included in the uv development dependencies and installed
