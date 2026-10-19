@@ -82,6 +82,40 @@ SECTOR_TO_QCEW = {
 }
 
 
+@dataclass(frozen=True)
+class SplitYears:
+    """Year ranges for each split; every statistic is learned from train years only.
+
+    Train targets lie in [train_start, train_end], validation targets end in
+    (train_end, val_end], and test targets start after val_end.
+    """
+
+    train_start: int = 2002
+    train_end: int = 2018
+    val_end: int = 2019
+
+    def __post_init__(self):
+        if not self.train_start <= self.train_end < self.val_end:
+            raise ValueError("Need train_start <= train_end < val_end")
+
+    @property
+    def test_start(self) -> int:
+        return self.val_end + 1
+
+
+@dataclass
+class FittedStats:
+    """Everything learned from the training years, reusable on any year."""
+
+    split_years: SplitYears
+    sector_winsor_bounds: dict[str, tuple[float, float]]
+    sector_scalers: dict[str, StandardScaler]
+    macro_scalers: dict[str, StandardScaler]
+    qcew_scalers: dict[tuple[str, int], StandardScaler]
+    # Fallback for a county with no observed value in a column (keyed by column).
+    fill_means: dict[str, float]
+
+
 @dataclass
 class TrainingData:
     """Prepared arrays, mappings, and scalers used by training and checkpoints."""
@@ -103,15 +137,92 @@ class TrainingData:
     qcew_arr: np.ndarray
     class_weights: torch.Tensor
     input_size: int
+    split_years: SplitYears = SplitYears()
+
+
+def load_data(data_path: str | Path = MERGED_DATA_PATH) -> pd.DataFrame:
+    return pd.read_csv(data_path)
+
+
+def _qcew_columns(sector: str) -> list[str]:
+    prefix = SECTOR_TO_QCEW.get(sector)
+    if prefix is None:
+        return []
+    return [f"{prefix}_employment_growth_rate", f"{prefix}_wage_growth_rate"]
+
+
+def fit_statistics(
+    df: pd.DataFrame, split_years: SplitYears = SplitYears()
+) -> FittedStats:
+    """Learn winsor bounds, scalers, and fallback fill values from train years only."""
+
+    in_train = (df["Year"] >= split_years.train_start) & (
+        df["Year"] <= split_years.train_end
+    )
+    train_df = df[in_train]
+    if train_df.empty:
+        raise ValueError("No rows fall inside the training years")
+    print(
+        f"\nFitting statistics on {split_years.train_start}-{split_years.train_end} "
+        f"({len(train_df)} of {len(df)} rows)..."
+    )
+
+    def fit_scaler(values: pd.Series) -> StandardScaler:
+        scaler = StandardScaler()
+        scaler.fit(values.dropna().to_numpy().reshape(-1, 1))
+        return scaler
+
+    # Winsorize per-sector at p2/p98 so extreme rural-county outliers (e.g.
+    # Agriculture 429%) don't distort scalers or neighbor features.
+    sector_winsor_bounds = {}
+    sector_scalers = {}
+    fill_means = {}
+    for sector in SECTOR_COLS:
+        vals = train_df[sector].dropna()
+        lo, hi = np.percentile(vals, 2), np.percentile(vals, 98)
+        sector_winsor_bounds[sector] = (lo, hi)
+        clipped = train_df[sector].clip(lo, hi)
+        sector_scalers[sector] = fit_scaler(clipped)
+        fill_means[sector] = float(clipped.mean())
+
+    macro_scalers = {}
+    for feat in MACRO_FEATURES:
+        macro_scalers[feat] = fit_scaler(train_df[feat])
+        fill_means[feat] = float(train_df[feat].mean())
+
+    qcew_scalers = {}
+    for sector in SECTOR_COLS:
+        for feat_idx, col in enumerate(_qcew_columns(sector)):
+            qcew_scalers[(sector, feat_idx)] = fit_scaler(train_df[col])
+            fill_means[col] = float(train_df[col].mean())
+
+    return FittedStats(
+        split_years=split_years,
+        sector_winsor_bounds=sector_winsor_bounds,
+        sector_scalers=sector_scalers,
+        macro_scalers=macro_scalers,
+        qcew_scalers=qcew_scalers,
+        fill_means=fill_means,
+    )
 
 
 def prepare_data(
-    data_path: str | Path = MERGED_DATA_PATH, n_classes: int = 4
+    data_path: str | Path = MERGED_DATA_PATH,
+    n_classes: int = 4,
+    split_years: SplitYears = SplitYears(),
 ) -> TrainingData:
-    """Load the existing training data and preserve its preprocessing pipeline."""
+    """Fit on the train years, then apply to all years (fit_statistics + apply_statistics)."""
 
-    print("\nLoading data...")
-    df = pd.read_csv(data_path)
+    df = load_data(data_path)
+    return apply_statistics(df, fit_statistics(df, split_years), n_classes)
+
+
+def apply_statistics(
+    df: pd.DataFrame, stats: FittedStats, n_classes: int = 4
+) -> TrainingData:
+    """Apply already-fitted statistics identically to every year in df."""
+
+    print("\nBuilding arrays...")
 
     counties = sorted(df["County"].unique())
     county2idx = {c: i for i, c in enumerate(counties)}
@@ -132,14 +243,11 @@ def prepare_data(
     # from distorting scalers and neighbor features.
     # Labels and inputs both use winsorized values.
     # -------------------------------------------------------------------
-    print("\nWinsorizing outliers (p2/p98 per sector)...")
+    print("\nWinsorizing outliers (p2/p98 per sector, fitted on train years)...")
     df_wins = df.copy()
-    sector_winsor_bounds = {}
+    sector_winsor_bounds = stats.sector_winsor_bounds
     for sector in SECTOR_COLS:
-        vals = df_wins[sector].dropna()
-        lo = np.percentile(vals, 2)
-        hi = np.percentile(vals, 98)
-        sector_winsor_bounds[sector] = (lo, hi)
+        lo, hi = sector_winsor_bounds[sector]
         df_wins[sector] = df_wins[sector].clip(lo, hi)
 
     # -------------------------------------------------------------------
@@ -157,20 +265,8 @@ def prepare_data(
     # -------------------------------------------------------------------
     # Per-sector scalers (fit on winsorized raw values for input features)
     # -------------------------------------------------------------------
-    print("Fitting scalers...")
-    sector_scalers = {}
-    for sector in SECTOR_COLS:
-        vals = df_wins[sector].dropna().to_numpy().reshape(-1, 1)
-        scaler = StandardScaler()
-        scaler.fit(vals)
-        sector_scalers[sector] = scaler
-
-    macro_scalers = {}
-    for feat in MACRO_FEATURES:
-        vals = df[feat].dropna().to_numpy().reshape(-1, 1)
-        scaler = StandardScaler()
-        scaler.fit(vals)
-        macro_scalers[feat] = scaler
+    sector_scalers = stats.sector_scalers
+    macro_scalers = stats.macro_scalers
 
     # -------------------------------------------------------------------
     # Imputation (on winsorized data)
@@ -186,14 +282,14 @@ def prepare_data(
             rolling_imp.loc[mask, sector] = (
                 rolling_imp.loc[mask, sector].ffill().bfill()
             )
-        df_imp[sector] = df_imp[sector].fillna(df_imp[sector].mean())
-        rolling_imp[sector] = rolling_imp[sector].fillna(rolling_imp[sector].mean())
+        df_imp[sector] = df_imp[sector].fillna(stats.fill_means[sector])
+        rolling_imp[sector] = rolling_imp[sector].fillna(stats.fill_means[sector])
 
     for feat in MACRO_FEATURES:
         for county in counties:
             mask = df_imp["County"] == county
             df_imp.loc[mask, feat] = df_imp.loc[mask, feat].ffill().bfill()
-        df_imp[feat] = df_imp[feat].fillna(df_imp[feat].mean())
+        df_imp[feat] = df_imp[feat].fillna(stats.fill_means[feat])
 
     # Build arrays
     # sector_arr    [N_COUNTIES, N_YEARS, N_SECTORS] — normalized raw growth rates
@@ -243,7 +339,7 @@ def prepare_data(
     # For sectors with no QCEW coverage, values stay 0.0
     # -------------------------------------------------------------------
     print("Building QCEW arrays...")
-    qcew_scalers = {}  # key: (sector, feature_type) → StandardScaler
+    qcew_scalers = stats.qcew_scalers  # key: (sector, feature_type) → StandardScaler
     qcew_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS, 2), dtype=np.float32)
 
     for si, sector in enumerate(SECTOR_COLS):
@@ -254,20 +350,13 @@ def prepare_data(
         emp_col = f"{prefix}_employment_growth_rate"
         wage_col = f"{prefix}_wage_growth_rate"
 
-        # Fit scalers on non-null values
-        for feat_idx, col in enumerate([emp_col, wage_col]):
-            vals = df[col].dropna().to_numpy().reshape(-1, 1)
-            scaler = StandardScaler()
-            scaler.fit(vals)
-            qcew_scalers[(sector, feat_idx)] = scaler
-
         # Impute: ffill/bfill within county, then global mean
         df_qcew = df.copy()
         for col in [emp_col, wage_col]:
             for county in counties:
                 mask = df_qcew["County"] == county
                 df_qcew.loc[mask, col] = df_qcew.loc[mask, col].ffill().bfill()
-            df_qcew[col] = df_qcew[col].fillna(df_qcew[col].mean())
+            df_qcew[col] = df_qcew[col].fillna(stats.fill_means[col])
 
         # Fill array
         for county in counties:
@@ -301,7 +390,15 @@ def prepare_data(
             fips2ci[fips] = county2idx[county]
 
     # class weights
-    class_counts_float = np.bincount(all_labels, minlength=n_classes).astype(float)
+    # (train years only, so val/test labels never influence the loss weights)
+    train_year_idx = [
+        year2idx[y]
+        for y in years
+        if stats.split_years.train_start <= y <= stats.split_years.train_end
+    ]
+    class_counts_float = np.bincount(
+        label_arr[:, train_year_idx, :].flatten(), minlength=n_classes
+    ).astype(float)
     class_weights = torch.tensor(
         1.0 / (class_counts_float / class_counts_float.sum()), dtype=torch.float32
     )
@@ -327,6 +424,7 @@ def prepare_data(
         qcew_arr=qcew_arr,
         class_weights=class_weights,
         input_size=input_size,
+        split_years=stats.split_years,
     )
 
 
@@ -366,6 +464,7 @@ def build_samples(
     data: TrainingData, split="train", seq_len=10, forecast_horizon=3, n_neighbors=3
 ):
     samples = []
+    years_cfg = data.split_years
     max_start = len(data.years) - seq_len - forecast_horizon
 
     for ci in range(len(data.counties)):
@@ -373,13 +472,19 @@ def build_samples(
             for t in range(max_start + 1):
                 target_start = t + seq_len
 
-                target_year = data.years[target_start]
-
-                if split == "train" and target_year <= 2018:
+                # A sample belongs to a split only if all its target years do.
+                first_target = data.years[target_start]
+                last_target = data.years[target_start + forecast_horizon - 1]
+                if split == "train" and (
+                    first_target >= years_cfg.train_start
+                    and last_target <= years_cfg.train_end
+                ):
                     pass
-                elif split == "val" and target_year == 2019:
+                elif split == "val" and (
+                    years_cfg.train_end < last_target <= years_cfg.val_end
+                ):
                     pass
-                elif split == "test" and target_year >= 2020:
+                elif split == "test" and first_target >= years_cfg.test_start:
                     pass
                 else:
                     continue

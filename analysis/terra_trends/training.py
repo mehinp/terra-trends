@@ -20,6 +20,7 @@ Output:
 """
 
 import argparse
+from dataclasses import asdict
 import os
 from pathlib import Path
 import warnings
@@ -41,13 +42,17 @@ from .preprocessing import (
     MACRO_FEATURES,
     SECTOR_COLS,
     SECTOR_TO_QCEW,
+    SplitYears,
     TerraDataset,
+    apply_statistics,
     build_samples,
-    prepare_data,
+    fit_statistics,
+    load_data,
 )
 
 # Config
 SEED = 42
+SPLIT_YEARS = SplitYears()
 
 
 def select_device():
@@ -94,7 +99,10 @@ def train(
         np.random.seed(SEED)
         device = select_device()
         print(f"\nDevice: {device}")
-        data = prepare_data(data_path, n_classes=N_CLASSES)
+        frame = load_data(data_path)
+        # Learn scalers/bounds from the train years only, then apply them to all years.
+        stats = fit_statistics(frame, SPLIT_YEARS)
+        data = apply_statistics(frame, stats, n_classes=N_CLASSES)
 
         print("\nBuilding datasets")
         sample_options = dict(
@@ -333,6 +341,7 @@ def train(
                 "class_labels": CLASS_LABELS,
                 "class_growth_rates": CLASS_GROWTH_RATES,
                 "years": data.years,
+                "split_years": asdict(data.split_years),
                 "model_version": "terratrends_lstm_v2_fixed",
             },
             model_path,
