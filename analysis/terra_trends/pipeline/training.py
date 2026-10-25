@@ -32,10 +32,10 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from sklearn.metrics import confusion_matrix, f1_score
 
-from .geography import GA_NEIGHBORS
-from .model import TerraLSTM
-from .paths import MERGED_DATA_PATH
-from .preprocessing import (
+from ..data_prep.geography import GA_NEIGHBORS
+from ..models.model import TerraLSTM
+from ..paths import MERGED_DATA_PATH
+from ..data_prep.preprocessing import (
     CLASS_BINS,
     CLASS_GROWTH_RATES,
     CLASS_LABELS,

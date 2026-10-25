@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from .score_engine import predict
+from .pipeline.score_engine import predict
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from .paths import MERGED_DATA_PATH, STATIC_FORECASTS_PATH

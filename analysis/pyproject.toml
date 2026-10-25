@@ -19,10 +19,10 @@ dependencies = [
 ]
 
 [project.scripts]
-terra-trends-train = "terra_trends.training:main"
-terra-trends-score = "terra_trends.score_engine:main"
-terra-trends-generate-forecasts = "terra_trends.forecast_generation:main"
-terra-trends-search = "terra_trends.places:main"
+terra-trends-train = "terra_trends.pipeline.training:main"
+terra-trends-score = "terra_trends.pipeline.score_engine:main"
+terra-trends-generate-forecasts = "terra_trends.pipeline.forecast_generation:main"
+terra-trends-search = "terra_trends.data_prep.places:main"
 
 [build-system]
 requires = ["hatchling==1.32.4"]

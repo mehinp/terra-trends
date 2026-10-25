@@ -66,6 +66,12 @@ installs it in editable mode, so source changes are available immediately.
 ```text
 analysis/
   terra_trends/               Reusable Python modules and command entry points
+    api.py                    Web API (uvicorn terra_trends.api:app)
+    paths.py                  Locations of the packaged data files
+    data_prep/                Loading and preparing data (BEA panel, preprocessing, geography, place search)
+    models/                   Model code (LSTM, survival model, Kalman filter)
+    pipeline/                 Training, forecasting and scoring commands
+    evaluation/               Rolling labels and the leak-free backtest
   tests/                     Regression tests
   data/                      Source datasets
   train_inference_scripts/   Existing static_forecasts.csv artifact

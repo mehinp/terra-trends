@@ -12,7 +12,7 @@ import warnings
 
 import numpy as np
 
-from .preprocessing import CLASS_BINS
+from ..data_prep.preprocessing import CLASS_BINS
 
 LAG = 2  # years between an origin and the latest published county GDP year
 HORIZONS = (1, 2, 3)

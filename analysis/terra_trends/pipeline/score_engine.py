@@ -6,8 +6,8 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import warnings
-from .survival import compute_survival_probability, init_survival_model
-from .paths import MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH
+from ..models.survival import compute_survival_probability, init_survival_model
+from ..paths import MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH
 
 warnings.filterwarnings("ignore")
 

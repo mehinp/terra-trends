@@ -4,8 +4,8 @@ import unittest
 
 import numpy as np
 
-from terra_trends import backtest
-from terra_trends.backtest import INVALID, Fold
+from terra_trends.evaluation import backtest
+from terra_trends.evaluation.backtest import INVALID, Fold
 
 YEARS = list(range(2002, 2016))  # 14 years
 

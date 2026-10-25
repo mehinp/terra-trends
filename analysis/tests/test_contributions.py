@@ -9,8 +9,8 @@ import zipfile
 
 import numpy as np
 
-from terra_trends import contributions
-from terra_trends.contributions import BEA_LINES, SECTORS
+from terra_trends.data_prep import contributions
+from terra_trends.data_prep.contributions import BEA_LINES, SECTORS
 
 HEADER = (
     "GeoFIPS,GeoName,Region,TableName,LineCode,IndustryClassification,Description,Unit"
