@@ -23,7 +23,7 @@ Changes vs original:
 import torch
 from pathlib import Path
 from typing import Any
-from .model import TerraLSTM
+from ..models.model import TerraLSTM
 import numpy as np
 import pandas as pd
 import warnings

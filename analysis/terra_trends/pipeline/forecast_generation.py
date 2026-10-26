@@ -18,7 +18,7 @@ import pandas as pd
 import numpy as np
 import warnings
 from .forecasting import _load, forecast_multiple_horizons
-from .paths import MERGED_DATA_PATH
+from ..paths import MERGED_DATA_PATH
 
 warnings.filterwarnings("ignore")
 

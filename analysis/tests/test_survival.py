@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from terra_trends import survival
+from terra_trends.models import survival
 from terra_trends.paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 
 

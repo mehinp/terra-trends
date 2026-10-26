@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import torch
 
-from terra_trends import forecasting, training
-from terra_trends.model import TerraLSTM
+from terra_trends.pipeline import forecasting, training
+from terra_trends.models.model import TerraLSTM
 
 
 def checkpoint_config(horizon=3):

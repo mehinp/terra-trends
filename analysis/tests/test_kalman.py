@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from terra_trends import kalman
+from terra_trends.models import kalman
 
 
 def synthetic(seed=0, counties=30, years=16, sectors=3):

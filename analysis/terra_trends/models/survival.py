@@ -17,7 +17,7 @@ those signals gracefully fall back to neutral (1.0x multiplier). The
 income signal (signal 5) is always available from merged_data_v2.csv.
 
 Usage:
-  from terra_trends.survival import SurvivalModel
+  from terra_trends.models.survival import SurvivalModel
 
   model = SurvivalModel('data/qcew_long.csv', 'data/merged_data_v2.csv')
 
@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import warnings
-from .paths import MERGED_DATA_PATH, QCEW_DATA_PATH
+from ..paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 
 warnings.filterwarnings("ignore")
 

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from terra_trends.preprocessing import (
+from terra_trends.data_prep.preprocessing import (
     MACRO_FEATURES,
     SECTOR_COLS,
     SECTOR_TO_QCEW,

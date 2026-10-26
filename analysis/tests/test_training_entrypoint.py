@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import torch
 
-from terra_trends import training
+from terra_trends.pipeline import training
 from test_preprocessing import training_fixture
 
 
@@ -33,7 +33,7 @@ with (
     patch.object(torch, 'save', side_effect=AssertionError('Checkpoint written during import')),
     contextlib.redirect_stdout(output),
 ):
-    from terra_trends import training
+    from terra_trends.pipeline import training
 assert output.getvalue() == ''
 assert warnings.filters == filters
 assert list(pathlib.Path.cwd().iterdir()) == []
@@ -51,7 +51,7 @@ assert list(pathlib.Path.cwd().iterdir()) == []
     def test_help_works_without_data_in_current_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
-                [sys.executable, "-m", "terra_trends.training", "--help"],
+                [sys.executable, "-m", "terra_trends.pipeline.training", "--help"],
                 cwd=directory,
                 capture_output=True,
                 text=True,
