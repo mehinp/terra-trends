@@ -23,6 +23,8 @@ terra-trends-train = "terra_trends.training:main"
 terra-trends-score = "terra_trends.score_engine:main"
 terra-trends-generate-forecasts = "terra_trends.forecast_generation:main"
 terra-trends-search = "terra_trends.places:main"
+terra-trends-experiment = "terra_trends.experiments:main"
+terra-trends-build-bundle = "terra_trends.national_bundle:main"
 
 [build-system]
 requires = ["hatchling==1.32.4"]

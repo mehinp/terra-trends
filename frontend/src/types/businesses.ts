@@ -34,6 +34,11 @@ export type InferenceRequest = {
 export type RankedCounty = {
     rank: number;
     id: number;
+    /** 5-digit BEA area code (Census county code for plain counties) */
+    fips: string;
+    /** state abbreviation, e.g. "GA" */
+    state: string;
+    /** "Cherokee, GA" */
     county: string;
     population: number;
     score: number;

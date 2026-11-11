@@ -1,7 +1,8 @@
 """Prepare training features and samples without running model training."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -12,7 +13,19 @@ from sklearn.preprocessing import StandardScaler
 from .geography import GA_NEIGHBORS
 from .paths import MERGED_DATA_PATH
 
-# Class bins applied to RAW (un-normalized) rolling-avg growth rates
+# Labels are ignored by the loss and metrics when no growth data exists.
+IGNORE_INDEX = -100
+
+# A label is the mean growth over this many years starting at the target year,
+# so it only uses years after the end of the input window.
+LABEL_WINDOW = 3
+
+# Scalers, winsorization bounds, and class weights are fit on years up to
+# TRAIN_END_YEAR. Validation labels end by VAL_END_YEAR; later labels are test.
+TRAIN_END_YEAR = 2018
+VAL_END_YEAR = 2020
+
+# Class bins applied to RAW (un-normalized) forward-looking average growth rates
 CLASS_BINS = [-np.inf, -0.05, 0.05, 0.20, np.inf]
 CLASS_LABELS = ["shrinking", "flat", "moderate", "strong"]
 
@@ -83,6 +96,31 @@ SECTOR_TO_QCEW = {
 
 
 @dataclass
+class Statistics:
+    """Scalers and bounds fit on the training years only."""
+
+    sector_scalers: dict[str, StandardScaler]
+    macro_scalers: dict[str, StandardScaler]
+    sector_winsor_bounds: dict[str, tuple[float, float]]
+    qcew_scalers: dict[tuple[str, int], StandardScaler]
+    sector_extra_scalers: dict[str, StandardScaler] = field(default_factory=dict)
+
+
+@dataclass
+class FeatureArrays:
+    """Normalized model inputs on a complete county x year grid."""
+
+    sector_arr: np.ndarray  # [C, Y, S] winsorized, forward-filled, scaled growth
+    imputed_arr: np.ndarray  # [C, Y, S] 1.0 where the sector value was missing
+    neighbor_arr: np.ndarray  # [C, Y, S] mean scaled value of observed neighbors
+    macro_arr: np.ndarray  # [C, Y, M]
+    qcew_arr: np.ndarray  # [C, Y, S, 2] employment and wage growth
+    winsorized: np.ndarray  # [C, Y, S] clipped raw growth, NaN where missing
+    # [C, Y, S, K] optional per county-sector-year features (scaled, 0 if absent)
+    extra_arr: np.ndarray | None = None
+
+
+@dataclass
 class TrainingData:
     """Prepared arrays, mappings, and scalers used by training and checkpoints."""
 
@@ -92,223 +130,369 @@ class TrainingData:
     year2idx: dict[int, int]
     county2fips: dict[str, int]
     fips2ci: dict[int, int]
+    neighbors: dict[int, list[int]]
     sector_scalers: dict[str, StandardScaler]
     macro_scalers: dict[str, StandardScaler]
     sector_winsor_bounds: dict[str, tuple[float, float]]
     qcew_scalers: dict[tuple[str, int], StandardScaler]
+    macro_features: list[str]
+    class_bins: list[float]
+    sector_extra_scalers: dict[str, StandardScaler]
+    extra_arr: np.ndarray | None
     sector_arr: np.ndarray
-    rolling_arr: np.ndarray
+    imputed_arr: np.ndarray
+    neighbor_arr: np.ndarray
     macro_arr: np.ndarray
     label_arr: np.ndarray
+    persistence_arr: np.ndarray
     qcew_arr: np.ndarray
     class_weights: torch.Tensor
     input_size: int
 
 
-def prepare_data(
-    data_path: str | Path = MERGED_DATA_PATH, n_classes: int = 4
-) -> TrainingData:
-    """Load the existing training data and preserve its preprocessing pipeline."""
+def _moments(scaler: StandardScaler) -> tuple[float, float]:
+    """Fitted mean and scale (scikit-learn types them as optional)."""
+    assert scaler.mean_ is not None and scaler.scale_ is not None
+    return float(scaler.mean_[0]), float(scaler.scale_[0])
 
-    print("\nLoading data...")
-    df = pd.read_csv(data_path)
 
-    counties = sorted(df["County"].unique())
-    county2idx = {c: i for i, c in enumerate(counties)}
-    fips2county = dict(zip(df["GeoID"], df["County"]))
-    county2fips = {v: k for k, v in fips2county.items()}
+def _grid(df: pd.DataFrame, column: str, counties: list[str], years: list[int]):
+    """Return one column as a [counties, years] float array with NaN gaps."""
+    if column not in df.columns:
+        return np.full((len(counties), len(years)), np.nan)
+    wide = df.pivot(index="County", columns="Year", values=column)
+    return wide.reindex(index=counties, columns=years).to_numpy(dtype=float)
 
-    years = sorted(df["Year"].unique())
-    year2idx = {y: i for i, y in enumerate(years)}
-    N_YEARS = len(years)
-    N_COUNTIES = len(counties)
-    N_SECTORS = len(SECTOR_COLS)
 
-    print(f"✓ {N_COUNTIES} counties, {N_SECTORS} sectors, {N_YEARS}")
+def _ffill_years(values: np.ndarray) -> np.ndarray:
+    """Carry the last observation forward along the year axis (axis 1)."""
+    position = np.arange(values.shape[1]).reshape((1, -1) + (1,) * (values.ndim - 2))
+    index = np.where(np.isnan(values), 0, position)
+    np.maximum.accumulate(index, axis=1, out=index)
+    return np.take_along_axis(values, index, axis=1)
 
-    # -------------------------------------------------------------------
-    # FIX 1: Winsorize per-sector at p2/p98 BEFORE any other processing
-    # This prevents extreme rural-county outliers (e.g. Agriculture 429%)
-    # from distorting scalers and neighbor features.
-    # Labels and inputs both use winsorized values.
-    # -------------------------------------------------------------------
-    print("\nWinsorizing outliers (p2/p98 per sector)...")
-    df_wins = df.copy()
-    sector_winsor_bounds = {}
-    for sector in SECTOR_COLS:
-        vals = df_wins[sector].dropna()
-        lo = np.percentile(vals, 2)
-        hi = np.percentile(vals, 98)
-        sector_winsor_bounds[sector] = (lo, hi)
-        df_wins[sector] = df_wins[sector].clip(lo, hi)
 
-    # -------------------------------------------------------------------
-    # Compute 3-year rolling average growth rates on winsorized values
-    # -------------------------------------------------------------------
-    print("Computing 3yr rolling averages...")
-    rolling_df = df_wins.copy()
-    for sector in SECTOR_COLS:
-        for county in counties:
-            mask = rolling_df["County"] == county
-            rolling_df.loc[mask, sector] = (
-                rolling_df.loc[mask, sector].rolling(3, min_periods=2).mean()
-            )
+def _window_mean(values: np.ndarray, offsets, min_periods=2) -> np.ndarray:
+    """Mean over year offsets (axis 1), ignoring NaN, needing min_periods."""
+    n_years = values.shape[1]
+    shifted = []
+    for offset in offsets:
+        moved = np.full_like(values, np.nan)
+        if offset >= 0:
+            moved[:, : n_years - offset] = values[:, offset:]
+        else:
+            moved[:, -offset:] = values[:, : n_years + offset]
+        shifted.append(moved)
+    stack = np.stack(shifted)
+    count = (~np.isnan(stack)).sum(axis=0)
+    total = np.nansum(stack, axis=0)
+    return np.where(count >= min_periods, total / np.maximum(count, 1), np.nan)
 
-    # -------------------------------------------------------------------
-    # Per-sector scalers (fit on winsorized raw values for input features)
-    # -------------------------------------------------------------------
-    print("Fitting scalers...")
+
+def _classify(rates: np.ndarray, missing_value: int, bins=CLASS_BINS) -> np.ndarray:
+    classes = np.searchsorted(bins[1:-1], rates).astype(np.int64)
+    return np.where(np.isnan(rates), missing_value, classes)
+
+
+def fit_statistics(
+    df: pd.DataFrame,
+    train_end_year: int = TRAIN_END_YEAR,
+    macro_features: list[str] | None = None,
+    sector_extra: pd.DataFrame | None = None,
+    sector_extra_names: list[str] | None = None,
+) -> Statistics:
+    """Fit winsorization bounds and scalers using only the training years."""
+    train = df[df["Year"] <= train_end_year]
+    if train.empty:
+        raise ValueError(f"No rows at or before training end year {train_end_year}")
+
+    def fit(values: pd.Series, name: str) -> StandardScaler:
+        values = values.dropna()
+        if values.empty:
+            raise ValueError(f"No training values for {name}")
+        return StandardScaler().fit(values.to_numpy().reshape(-1, 1))
+
+    bounds = {}
     sector_scalers = {}
     for sector in SECTOR_COLS:
-        vals = df_wins[sector].dropna().to_numpy().reshape(-1, 1)
-        scaler = StandardScaler()
-        scaler.fit(vals)
-        sector_scalers[sector] = scaler
+        vals = train[sector].dropna()
+        if vals.empty:
+            raise ValueError(f"No training values for {sector}")
+        lo, hi = np.percentile(vals, 2), np.percentile(vals, 98)
+        bounds[sector] = (lo, hi)
+        sector_scalers[sector] = fit(train[sector].clip(lo, hi), sector)
 
-    macro_scalers = {}
-    for feat in MACRO_FEATURES:
-        vals = df[feat].dropna().to_numpy().reshape(-1, 1)
-        scaler = StandardScaler()
-        scaler.fit(vals)
-        macro_scalers[feat] = scaler
+    macro_features = MACRO_FEATURES if macro_features is None else macro_features
+    macro_scalers = {feat: fit(train[feat], feat) for feat in macro_features}
+    extra_scalers = {}
+    if sector_extra is not None:
+        extra_train = sector_extra[sector_extra["Year"] <= train_end_year]
+        for name in sector_extra_names or []:
+            extra_scalers[name] = fit(extra_train[name], name)
 
-    # -------------------------------------------------------------------
-    # Imputation (on winsorized data)
-    # -------------------------------------------------------------------
-    print("Imputing...")
-    df_imp = df_wins.copy()
-    rolling_imp = rolling_df.copy()
-
+    qcew_scalers = {}
     for sector in SECTOR_COLS:
-        for county in counties:
-            mask = df_imp["County"] == county
-            df_imp.loc[mask, sector] = df_imp.loc[mask, sector].ffill().bfill()
-            rolling_imp.loc[mask, sector] = (
-                rolling_imp.loc[mask, sector].ffill().bfill()
-            )
-        df_imp[sector] = df_imp[sector].fillna(df_imp[sector].mean())
-        rolling_imp[sector] = rolling_imp[sector].fillna(rolling_imp[sector].mean())
+        prefix = SECTOR_TO_QCEW.get(sector)
+        if prefix is None:
+            continue
+        for feat_idx, kind in enumerate(("employment", "wage")):
+            column = f"{prefix}_{kind}_growth_rate"
+            qcew_scalers[(sector, feat_idx)] = fit(train[column], column)
+    return Statistics(
+        sector_scalers, macro_scalers, bounds, qcew_scalers, extra_scalers
+    )
 
-    for feat in MACRO_FEATURES:
-        for county in counties:
-            mask = df_imp["County"] == county
-            df_imp.loc[mask, feat] = df_imp.loc[mask, feat].ffill().bfill()
-        df_imp[feat] = df_imp[feat].fillna(df_imp[feat].mean())
 
-    # Build arrays
-    # sector_arr    [N_COUNTIES, N_YEARS, N_SECTORS] — normalized raw growth rates
-    # rolling_arr   [N_COUNTIES, N_YEARS, N_SECTORS] — normalized 3yr rolling avg
-    # macro_arr     [N_COUNTIES, N_YEARS, N_MACRO]
-    # label_arr     [N_COUNTIES, N_YEARS, N_SECTORS] — class labels 0-3
-    #
-    sector_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.float32)
-    rolling_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.float32)
-    macro_arr = np.zeros((N_COUNTIES, N_YEARS, len(MACRO_FEATURES)), dtype=np.float32)
-    label_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS), dtype=np.int64)
+def neighbor_indices(
+    county: str,
+    county2fips: dict[str, int],
+    fips2ci: dict[int, int],
+    neighbors: dict[int, list[int]],
+    n: int | None = None,
+) -> list[int]:
+    """Indices of adjacent counties present in the data (all unless n is set)."""
+    fips = county2fips.get(county)
+    if not fips:
+        return []
+    adjacent = neighbors.get(fips, [])
+    if n is not None:
+        adjacent = adjacent[:n]
+    return [fips2ci[f] for f in adjacent if f in fips2ci]
 
-    for county in counties:
-        ci = county2idx[county]
-        cdf = df_imp[df_imp["County"] == county].sort_values("Year")
-        crdf = rolling_imp[rolling_imp["County"] == county].sort_values("Year")
 
-        for year in years:
-            yi = year2idx[year]
-            row = cdf[cdf["Year"] == year]
-            rrow = crdf[crdf["Year"] == year]
-            if row.empty:
-                continue
+def build_feature_arrays(
+    df: pd.DataFrame,
+    counties: list[str],
+    years: list[int],
+    county2fips: dict[str, int],
+    neighbors: dict[int, list[int]],
+    stats: Statistics,
+    n_neighbors: int | None = None,
+    sector_extra: pd.DataFrame | None = None,
+) -> FeatureArrays:
+    """Build model inputs; shared by training and checkpoint inference.
 
-            for si, sector in enumerate(SECTOR_COLS):
-                raw = row[sector].values[0]
-                rol = rrow[sector].values[0]  # raw rolling-avg growth rate
+    Missing values are carried forward within each county (never backward, so
+    nothing leaks from the future); values with no earlier observation become
+    the training mean, which is 0 after scaling. Neighbor averages use only
+    adjacent counties that actually reported the value.
+    """
+    sector_raw = np.stack(
+        [_grid(df, sector, counties, years) for sector in SECTOR_COLS], axis=-1
+    )
+    lows = np.array([stats.sector_winsor_bounds[s][0] for s in SECTOR_COLS])
+    highs = np.array([stats.sector_winsor_bounds[s][1] for s in SECTOR_COLS])
+    winsorized = np.clip(sector_raw, lows, highs)
+    missing = np.isnan(winsorized)
 
-                # Input features: normalize for LSTM
-                sector_arr[ci, yi, si] = sector_scalers[sector].transform([[raw]])[0][0]
-                rolling_arr[ci, yi, si] = sector_scalers[sector].transform([[rol]])[0][
-                    0
-                ]
+    means = np.array([_moments(stats.sector_scalers[s])[0] for s in SECTOR_COLS])
+    scales = np.array([_moments(stats.sector_scalers[s])[1] for s in SECTOR_COLS])
+    sector_arr = (_ffill_years(winsorized) - means) / scales
+    sector_arr = np.nan_to_num(sector_arr, nan=0.0)
 
-                # CLASS_BINS[-inf, -0.05, 0.05, 0.20, +inf] are growth-rate thresholds
-                label_arr[ci, yi, si] = np.searchsorted(CLASS_BINS[1:-1], rol)
+    macro_features = list(stats.macro_scalers)
+    macro_raw = np.stack(
+        [_grid(df, feat, counties, years) for feat in macro_features], axis=-1
+    )
+    macro_means = np.array(
+        [_moments(stats.macro_scalers[f])[0] for f in macro_features]
+    )
+    macro_scales = np.array(
+        [_moments(stats.macro_scalers[f])[1] for f in macro_features]
+    )
+    macro_arr = np.nan_to_num((_ffill_years(macro_raw) - macro_means) / macro_scales)
 
-            for fi, feat in enumerate(MACRO_FEATURES):
-                raw = row[feat].values[0]
-                macro_arr[ci, yi, fi] = macro_scalers[feat].transform([[raw]])[0][0]
-
-    print(f"✓ Arrays: sector={sector_arr.shape}, labels={label_arr.shape}")
-
-    # -------------------------------------------------------------------
-    # QCEW arrays: employment_growth_rate and wage_growth_rate per sector
-    # Shape: [N_COUNTIES, N_YEARS, N_SECTORS, 2]
-    # For sectors with no QCEW coverage, values stay 0.0
-    # -------------------------------------------------------------------
-    print("Building QCEW arrays...")
-    qcew_scalers = {}  # key: (sector, feature_type) → StandardScaler
-    qcew_arr = np.zeros((N_COUNTIES, N_YEARS, N_SECTORS, 2), dtype=np.float32)
-
+    qcew_arr = np.zeros((len(counties), len(years), len(SECTOR_COLS), 2))
     for si, sector in enumerate(SECTOR_COLS):
         prefix = SECTOR_TO_QCEW.get(sector)
         if prefix is None:
             continue  # stays 0.0
+        for feat_idx, kind in enumerate(("employment", "wage")):
+            scaler = stats.qcew_scalers[(sector, feat_idx)]
+            raw = _grid(df, f"{prefix}_{kind}_growth_rate", counties, years)
+            mean, scale = _moments(scaler)
+            scaled = (_ffill_years(raw) - mean) / scale
+            qcew_arr[:, :, si, feat_idx] = np.nan_to_num(scaled)
 
-        emp_col = f"{prefix}_employment_growth_rate"
-        wage_col = f"{prefix}_wage_growth_rate"
+    county_index = {county: i for i, county in enumerate(counties)}
+    fips2ci = {county2fips[c]: county_index[c] for c in counties if county2fips.get(c)}
+    neighbor_arr = np.zeros_like(sector_arr)
+    observed = ~missing
+    for county, ci in county_index.items():
+        adjacent = neighbor_indices(
+            county, county2fips, fips2ci, neighbors, n_neighbors
+        )
+        if not adjacent:
+            continue
+        counts = observed[adjacent].sum(axis=0)
+        totals = (sector_arr[adjacent] * observed[adjacent]).sum(axis=0)
+        neighbor_arr[ci] = np.where(counts > 0, totals / np.maximum(counts, 1), 0.0)
 
-        # Fit scalers on non-null values
-        for feat_idx, col in enumerate([emp_col, wage_col]):
-            vals = df[col].dropna().to_numpy().reshape(-1, 1)
-            scaler = StandardScaler()
-            scaler.fit(vals)
-            qcew_scalers[(sector, feat_idx)] = scaler
+    extra_arr = None
+    if sector_extra is not None and stats.sector_extra_scalers:
+        extra_arr = _build_sector_extras(
+            sector_extra, counties, years, stats.sector_extra_scalers
+        )
 
-        # Impute: ffill/bfill within county, then global mean
-        df_qcew = df.copy()
-        for col in [emp_col, wage_col]:
-            for county in counties:
-                mask = df_qcew["County"] == county
-                df_qcew.loc[mask, col] = df_qcew.loc[mask, col].ffill().bfill()
-            df_qcew[col] = df_qcew[col].fillna(df_qcew[col].mean())
-
-        # Fill array
-        for county in counties:
-            ci = county2idx[county]
-            cdf = df_qcew[df_qcew["County"] == county].sort_values("Year")
-            for year in years:
-                yi = year2idx[year]
-                row = cdf[cdf["Year"] == year]
-                if row.empty:
-                    continue
-                for feat_idx, col in enumerate([emp_col, wage_col]):
-                    raw = row[col].values[0]
-                    norm = qcew_scalers[(sector, feat_idx)].transform([[raw]])[0][0]
-                    qcew_arr[ci, yi, si, feat_idx] = norm
-
-    print(f"✓ QCEW array built: {qcew_arr.shape}")
-
-    # Verify corrected label distribution
-    all_labels = label_arr.flatten()
-    class_counts = np.bincount(all_labels, minlength=n_classes).astype(int)
-    for i, (label, count) in enumerate(zip(CLASS_LABELS, class_counts)):
-        print(f"  {label}: {count:,} ({count / len(all_labels) * 100:.1f}%)")
-
-    # -------------------------------------------------------------------
-    # Neighbor feature lookup
-    # -------------------------------------------------------------------
-    fips2ci = {}
-    for county in counties:
-        fips = county2fips.get(county)
-        if fips:
-            fips2ci[fips] = county2idx[county]
-
-    # class weights
-    class_counts_float = np.bincount(all_labels, minlength=n_classes).astype(float)
-    class_weights = torch.tensor(
-        1.0 / (class_counts_float / class_counts_float.sum()), dtype=torch.float32
+    return FeatureArrays(
+        extra_arr=extra_arr,
+        sector_arr=sector_arr.astype(np.float32),
+        imputed_arr=missing.astype(np.float32),
+        neighbor_arr=neighbor_arr.astype(np.float32),
+        macro_arr=macro_arr.astype(np.float32),
+        qcew_arr=qcew_arr.astype(np.float32),
+        winsorized=winsorized,
     )
-    class_weights = class_weights / class_weights.sum() * n_classes
-    print(f"\nClass weights: {class_weights.numpy().round(3)}")
 
-    input_size = len(MACRO_FEATURES) + 1 + 1 + 1 + 2
+
+def _build_sector_extras(
+    sector_extra: pd.DataFrame,
+    counties: list[str],
+    years: list[int],
+    scalers: dict[str, StandardScaler],
+) -> np.ndarray:
+    """Scale per county-sector-year features onto the full [C, Y, S, K] grid."""
+    index = pd.MultiIndex.from_product([counties, SECTOR_COLS])
+    channels = []
+    for name, scaler in scalers.items():
+        wide = sector_extra.pivot_table(
+            index=["County", "Sector"], columns="Year", values=name, aggfunc="first"
+        )
+        grid = wide.reindex(index=index, columns=years).to_numpy(dtype=float)
+        grid = grid.reshape(len(counties), len(SECTOR_COLS), len(years))
+        grid = np.transpose(grid, (0, 2, 1))  # [C, Y, S]
+        mean, scale = _moments(scaler)
+        channels.append(np.nan_to_num((_ffill_years(grid) - mean) / scale))
+    return np.stack(channels, axis=-1).astype(np.float32)
+
+
+def feature_tensor(arrays: FeatureArrays) -> np.ndarray:
+    """Stack inputs into [counties, years, sectors, features] in model order.
+
+    Feature order: macro features, sector growth, neighbor growth, imputed flag,
+    QCEW employment growth, QCEW wage growth.
+    """
+    n_counties, n_years, n_sectors = arrays.sector_arr.shape
+    macro = np.broadcast_to(
+        arrays.macro_arr[:, :, None, :],
+        (n_counties, n_years, n_sectors, arrays.macro_arr.shape[-1]),
+    )
+    parts = [
+        macro,
+        arrays.sector_arr[..., None],
+        arrays.neighbor_arr[..., None],
+        arrays.imputed_arr[..., None],
+        arrays.qcew_arr,
+    ]
+    if arrays.extra_arr is not None:
+        parts.append(arrays.extra_arr)
+    return np.concatenate(parts, axis=-1).astype(np.float32)
+
+
+def prepare_data(
+    data_path: str | Path = MERGED_DATA_PATH,
+    n_classes: int = 4,
+    neighbors: dict[int, list[int]] = GA_NEIGHBORS,
+    train_end_year: int = TRAIN_END_YEAR,
+    label_mode: str = "absolute",
+    extra_county_features: pd.DataFrame | None = None,
+    extra_sector_features: pd.DataFrame | None = None,
+    macro_features: list[str] | None = None,
+) -> TrainingData:
+    """Load the training data, fitting every statistic on training years only.
+
+    label_mode "absolute" bins each series' own forward growth. "relative"
+    subtracts the cross-county mean growth of the same sector and year first, so
+    shocks that hit every county at once (COVID, 2008) drop out of the labels.
+    Extra county-year columns are appended to the macro inputs; extra
+    county-sector-year columns become per-sector inputs.
+    """
+    if label_mode not in ("absolute", "relative"):
+        raise ValueError("label_mode must be 'absolute' or 'relative'")
+
+    print("\nLoading data...")
+    df = pd.read_csv(data_path)
+    macro_features = list(MACRO_FEATURES if macro_features is None else macro_features)
+    if extra_county_features is not None:
+        added = [
+            c for c in extra_county_features.columns if c not in ("County", "Year")
+        ]
+        df = df.merge(extra_county_features, on=["County", "Year"], how="left")
+        macro_features += added
+    sector_extra_names = []
+    if extra_sector_features is not None:
+        sector_extra_names = [
+            c
+            for c in extra_sector_features.columns
+            if c not in ("County", "Year", "Sector")
+        ]
+
+    counties = sorted(df["County"].unique())
+    county2idx = {c: i for i, c in enumerate(counties)}
+    first_rows = df.drop_duplicates("County")
+    county2fips = {c: int(g) for c, g in zip(first_rows["County"], first_rows["GeoID"])}
+    fips2ci = {fips: county2idx[c] for c, fips in county2fips.items()}
+
+    years = sorted(int(y) for y in df["Year"].unique())
+    year2idx = {y: i for i, y in enumerate(years)}
+    print(f"✓ {len(counties)} counties, {len(SECTOR_COLS)} sectors, {len(years)} years")
+    print(
+        f"  {len(macro_features)} county-year inputs, {len(sector_extra_names)} sector extras"
+    )
+
+    print(f"Fitting winsor bounds and scalers on years <= {train_end_year}...")
+    stats = fit_statistics(
+        df, train_end_year, macro_features, extra_sector_features, sector_extra_names
+    )
+
+    print("Building features...")
+    arrays = build_feature_arrays(
+        df,
+        counties,
+        years,
+        county2fips,
+        neighbors,
+        stats,
+        sector_extra=extra_sector_features,
+    )
+
+    # Labels: mean growth over the target year and the following years, so they
+    # never reuse growth values from the input window. Missing -> ignored.
+    growth = arrays.winsorized
+    if label_mode == "relative":
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            growth = growth - np.nanmean(growth, axis=0, keepdims=True)
+    forward = _window_mean(growth, range(LABEL_WINDOW))
+    trailing = _window_mean(growth, range(-(LABEL_WINDOW - 1), 1))
+
+    # Last year any label depends on; used for training-only statistics.
+    last_year = np.array(
+        [years[min(i + LABEL_WINDOW - 1, len(years) - 1)] for i in range(len(years))]
+    )
+    train_forward = forward[:, last_year <= train_end_year, :]
+    if label_mode == "relative":
+        # Quartile cut points from training labels keep the classes balanced.
+        cuts = np.nanquantile(train_forward, [0.25, 0.5, 0.75]).tolist()
+        class_bins = [-np.inf, *cuts, np.inf]
+    else:
+        class_bins = list(CLASS_BINS)
+    label_arr = _classify(forward, IGNORE_INDEX, class_bins)
+    # Persistence baseline: class of the trailing 3-year average (-1 = unknown).
+    persistence_arr = _classify(trailing, -1, class_bins)
+
+    # Class weights use only labels fully contained in the training years.
+    train_labels = label_arr[:, last_year <= train_end_year, :].ravel()
+    train_labels = train_labels[train_labels != IGNORE_INDEX]
+    class_counts = np.bincount(train_labels, minlength=n_classes).astype(float)
+    for label, count in zip(CLASS_LABELS, class_counts):
+        print(f"  {label}: {int(count):,} ({count / class_counts.sum() * 100:.1f}%)")
+    frequency = np.maximum(class_counts, 1.0) / np.maximum(class_counts.sum(), 1.0)
+    class_weights = torch.tensor(1.0 / frequency, dtype=torch.float32)
+    class_weights = class_weights / class_weights.sum() * n_classes
+    print(f"Class weights: {class_weights.numpy().round(3)}")
+
+    input_size = len(macro_features) + 5 + len(sector_extra_names)
     return TrainingData(
         counties=counties,
         years=years,
@@ -316,32 +500,38 @@ def prepare_data(
         year2idx=year2idx,
         county2fips=county2fips,
         fips2ci=fips2ci,
-        sector_scalers=sector_scalers,
-        macro_scalers=macro_scalers,
-        sector_winsor_bounds=sector_winsor_bounds,
-        qcew_scalers=qcew_scalers,
-        sector_arr=sector_arr,
-        rolling_arr=rolling_arr,
-        macro_arr=macro_arr,
+        neighbors=neighbors,
+        sector_scalers=stats.sector_scalers,
+        macro_scalers=stats.macro_scalers,
+        sector_winsor_bounds=stats.sector_winsor_bounds,
+        qcew_scalers=stats.qcew_scalers,
+        macro_features=macro_features,
+        class_bins=class_bins,
+        sector_extra_scalers=stats.sector_extra_scalers,
+        extra_arr=arrays.extra_arr,
+        sector_arr=arrays.sector_arr,
+        imputed_arr=arrays.imputed_arr,
+        neighbor_arr=arrays.neighbor_arr,
+        macro_arr=arrays.macro_arr,
         label_arr=label_arr,
-        qcew_arr=qcew_arr,
+        persistence_arr=persistence_arr,
+        qcew_arr=arrays.qcew_arr,
         class_weights=class_weights,
         input_size=input_size,
     )
 
 
-def get_neighbor_avg(data: TrainingData, ci, si, yi, n=3):
-    county = data.counties[ci]
-    fips = data.county2fips.get(county)
-    if not fips:
-        return 0.0
-    neighbor_fips = GA_NEIGHBORS.get(fips, [])
-    vals = []
-    for nf in neighbor_fips[:n]:
-        nci = data.fips2ci.get(nf)
-        if nci is not None:
-            vals.append(data.sector_arr[nci, yi, si])
-    return float(np.mean(vals)) if vals else 0.0
+def get_neighbor_avg(data: TrainingData, ci, si, yi, n=None):
+    """Mean scaled value of adjacent counties that reported (all unless n)."""
+    adjacent = neighbor_indices(
+        data.counties[ci], data.county2fips, data.fips2ci, data.neighbors, n
+    )
+    values = [
+        data.sector_arr[nci, yi, si]
+        for nci in adjacent
+        if not data.imputed_arr[nci, yi, si]
+    ]
+    return float(np.mean(values)) if values else 0.0
 
 
 class TerraDataset(Dataset):
@@ -362,48 +552,50 @@ class TerraDataset(Dataset):
         )
 
 
-def build_samples(
-    data: TrainingData, split="train", seq_len=10, forecast_horizon=3, n_neighbors=3
-):
+def split_for_window(last_label_year: int) -> str:
+    """Assign a sample by the last year any of its labels depends on."""
+    if last_label_year <= TRAIN_END_YEAR:
+        return "train"
+    if last_label_year <= VAL_END_YEAR:
+        return "val"
+    return "test"
+
+
+def build_samples(data: TrainingData, split="train", seq_len=10, forecast_horizon=3):
+    """Windows whose labels fall entirely within the requested split's era.
+
+    Splits are chronological by the last year any label uses, so training
+    labels never contain validation or test years.
+    """
     samples = []
-    max_start = len(data.years) - seq_len - forecast_horizon
+    n_years = len(data.years)
+    max_start = n_years - seq_len - forecast_horizon
+    features = feature_tensor(
+        FeatureArrays(
+            sector_arr=data.sector_arr,
+            imputed_arr=data.imputed_arr,
+            neighbor_arr=data.neighbor_arr,
+            macro_arr=data.macro_arr,
+            qcew_arr=data.qcew_arr,
+            winsorized=np.empty(0),
+            extra_arr=data.extra_arr,
+        )
+    )
 
-    for ci in range(len(data.counties)):
-        for si in range(len(SECTOR_COLS)):
-            for t in range(max_start + 1):
-                target_start = t + seq_len
-
-                target_year = data.years[target_start]
-
-                if split == "train" and target_year <= 2018:
-                    pass
-                elif split == "val" and target_year == 2019:
-                    pass
-                elif split == "test" and target_year >= 2020:
-                    pass
-                else:
-                    continue
-
-                x_seq = []
-                for ti in range(t, t + seq_len):
-                    macro_vec = data.macro_arr[ci, ti, :].tolist()
-                    sector_val = float(data.sector_arr[ci, ti, si])
-                    neighbor_val = get_neighbor_avg(data, ci, si, ti, n_neighbors)
-                    imputed_mask = 0.0
-                    # QCEW: employment_growth_rate and wage_growth_rate for this sector
-                    qcew_emp = float(data.qcew_arr[ci, ti, si, 0])
-                    qcew_wage = float(data.qcew_arr[ci, ti, si, 1])
-                    x_seq.append(
-                        macro_vec
-                        + [sector_val, neighbor_val, imputed_mask, qcew_emp, qcew_wage]
-                    )
-
+    for t in range(max_start + 1):
+        target_start = t + seq_len
+        last_index = min(
+            target_start + forecast_horizon + LABEL_WINDOW - 2, n_years - 1
+        )
+        if split_for_window(data.years[last_index]) != split:
+            continue
+        for ci in range(len(data.counties)):
+            for si in range(len(SECTOR_COLS)):
                 y_labels = data.label_arr[
                     ci, target_start : target_start + forecast_horizon, si
                 ]
-                if len(y_labels) < forecast_horizon:
+                if len(y_labels) < forecast_horizon or (y_labels == IGNORE_INDEX).all():
                     continue
-
-                samples.append((ci, si, t, np.array(x_seq, dtype=np.float32), y_labels))
+                samples.append((ci, si, t, features[ci, t : t + seq_len, si], y_labels))
 
     return samples

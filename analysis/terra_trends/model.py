@@ -11,7 +11,13 @@ class TerraLSTM(nn.Module):
         super().__init__()
         self.sector_emb = nn.Embedding(config["n_sectors"], config["sector_emb_dim"])
         self.county_emb = nn.Embedding(config["n_counties"], config["county_emb_dim"])
-        self.year_emb = nn.Embedding(config["n_years"], config["year_emb_dim"])
+        # Calendar-year embeddings cannot generalize to years never seen in
+        # training, so new checkpoints set year_emb_dim to 0 and omit them.
+        self.year_emb = (
+            nn.Embedding(config["n_years"], config["year_emb_dim"])
+            if config["year_emb_dim"] > 0
+            else None
+        )
 
         projection_input = (
             config["input_size"]
@@ -40,7 +46,8 @@ class TerraLSTM(nn.Module):
             ]
         )
 
-    def forward(self, county_idx, sector_idx, year_idx, x_seq):
+    def encode(self, county_idx, sector_idx, year_idx, x_seq):
+        """Final LSTM hidden state for each sample (the input to the heads)."""
         batch_size, sequence_length, _ = x_seq.shape
         sector_embedding = (
             self.sector_emb(sector_idx)
@@ -52,17 +59,20 @@ class TerraLSTM(nn.Module):
             .unsqueeze(1)
             .expand(batch_size, sequence_length, -1)
         )
-        year_range = year_idx.unsqueeze(1) + torch.arange(
-            sequence_length, device=x_seq.device
-        ).unsqueeze(0)
-        year_range = year_range.clamp(0, self.year_emb.num_embeddings - 1)
-        year_embedding = self.year_emb(year_range)
+        parts = [x_seq, sector_embedding, county_embedding]
+        if self.year_emb is not None:
+            year_range = year_idx.unsqueeze(1) + torch.arange(
+                sequence_length, device=x_seq.device
+            ).unsqueeze(0)
+            year_range = year_range.clamp(0, self.year_emb.num_embeddings - 1)
+            parts.append(self.year_emb(year_range))
 
-        features = torch.cat(
-            [x_seq, sector_embedding, county_embedding, year_embedding], dim=-1
-        )
+        features = torch.cat(parts, dim=-1)
         features = torch.relu(self.input_proj(features))
         output, _ = self.lstm(features)
-        last = self.dropout(output[:, -1, :])
+        return self.dropout(output[:, -1, :])
+
+    def forward(self, county_idx, sector_idx, year_idx, x_seq):
+        last = self.encode(county_idx, sector_idx, year_idx, x_seq)
         logits = [head(last) for head in self.heads]
         return torch.stack(logits, dim=1)

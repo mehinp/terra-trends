@@ -62,6 +62,16 @@ class TerraLSTMTests(unittest.TestCase):
             )
         torch.testing.assert_close(boundary, beyond_boundary, rtol=0, atol=0)
 
+    def test_year_embedding_can_be_disabled(self):
+        config = checkpoint_config() | {"year_emb_dim": 0}
+        model = TerraLSTM(config).eval()
+        self.assertIsNone(model.year_emb)
+        county, sector, _, features = model_inputs(config)
+        with torch.no_grad():
+            early = model(county, sector, torch.zeros(2, dtype=torch.long), features)
+            late = model(county, sector, torch.full((2,), 99), features)
+        torch.testing.assert_close(early, late, rtol=0, atol=0)
+
     def test_training_updates_parameters(self):
         config = checkpoint_config()
         model = TerraLSTM(config).train()
