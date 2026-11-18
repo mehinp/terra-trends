@@ -12,6 +12,7 @@ Cells withheld for confidentiality are published as "D" and become NaN here.
 
 import os
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import requests
@@ -146,8 +147,12 @@ def sector_outcomes(
         present = [c for c in codes if ("estabs", c) in wide.columns]
         if len(present) != len(codes):
             continue
-        estabs = wide["estabs"][codes].sum(axis=1, min_count=len(codes))
-        exits = wide["estabs_exit"][codes].sum(axis=1, min_count=len(codes))
+        estabs = cast(pd.DataFrame, wide["estabs"][codes]).sum(
+            axis=1, min_count=len(codes)
+        )
+        exits = cast(pd.DataFrame, wide["estabs_exit"][codes]).sum(
+            axis=1, min_count=len(codes)
+        )
         part = pd.DataFrame({"estabs": estabs, "exits": exits}).reset_index()
         part = part.sort_values(["GeoID", "Year"])
         out = part[["GeoID", "Year", "estabs"]].copy()

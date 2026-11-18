@@ -22,7 +22,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 from ..data_prep.bds import (
     COUNTY_AGE,
@@ -38,6 +37,7 @@ from ..models.survival import build_signal_table
 from ..paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 from .survival_backtest import BDS_LAG, signals_as_of
 from .survival_fit import (
+    spearman_rho,
     FEATURES,
     MIN_ESTABS,
     PENALTIES,
@@ -177,9 +177,7 @@ def paired_difference(df: pd.DataFrame, a: str, b: str) -> dict:
             continue
         if g[a].nunique() < 2 or g[b].nunique() < 2:
             continue
-        diffs.append(
-            spearmanr(g[a], g["rate"]).statistic - spearmanr(g[b], g["rate"]).statistic
-        )
+        diffs.append(spearman_rho(g[a], g["rate"]) - spearman_rho(g[b], g["rate"]))
     arr = np.array([x for x in diffs if np.isfinite(x)])
     return {
         "mean": round(float(arr.mean()), 4),

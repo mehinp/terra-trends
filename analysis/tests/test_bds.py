@@ -14,6 +14,12 @@ from terra_trends.data_prep.bds import (
     sector_outcomes,
 )
 
+
+def _num(value: object) -> float:
+    """A frame cell as a float (pandas types .loc lookups too loosely)."""
+    return float(np.asarray(value, dtype=float))
+
+
 HEADER = "year,st,cty,sector,firms,estabs,emp,estabs_exit,estabs_exit_rate"
 
 
@@ -63,8 +69,8 @@ class OutcomeTests(unittest.TestCase):
         retail = out.loc["Retail trade"]
         self.assertEqual(retail.loc[2002, "exits_1y"], 2)  # closures reported in 2003
         self.assertEqual(retail.loc[2002, "exits_3y"], 2 + 3 + 4)
-        self.assertTrue(np.isnan(retail.loc[2006, "exits_1y"]))  # no 2007 data
-        self.assertTrue(np.isnan(retail.loc[2005, "exits_3y"]))
+        self.assertTrue(np.isnan(_num(retail.loc[2006, "exits_1y"])))  # no 2007 data
+        self.assertTrue(np.isnan(_num(retail.loc[2005, "exits_3y"])))
 
     def test_multi_code_sectors_are_summed(self):
         out = sector_outcomes(self.frame(), horizons=(1,)).set_index(["Sector", "Year"])
@@ -79,7 +85,9 @@ class OutcomeTests(unittest.TestCase):
         out = sector_outcomes(self.frame(), horizons=(1,)).set_index(["Sector", "Year"])
         food = out.loc["Accommodation and food services"]
         self.assertEqual(food.loc[2003, "exits_1y"], 2)  # 2004 closures were published
-        self.assertTrue(np.isnan(food.loc[2004, "exits_1y"]))  # no 2005 row for food
+        self.assertTrue(
+            np.isnan(_num(food.loc[2004, "exits_1y"]))
+        )  # no 2005 row for food
 
 
 class AgeGroupTests(unittest.TestCase):
@@ -98,12 +106,12 @@ class AgeGroupTests(unittest.TestCase):
 
     def test_exposure_reproduces_published_rate(self):
         out = age_group_closures(self.rows(), ["a", "b"]).set_index(["GeoID", "Year"])
-        self.assertAlmostEqual(out.loc[(1, 2010), "n"], 10 / 0.2 + 5 / 0.1)
+        self.assertAlmostEqual(_num(out.loc[(1, 2010), "n"]), 10 / 0.2 + 5 / 0.1)
         self.assertEqual(out.loc[(1, 2010), "k"], 15)
 
     def test_suppressed_code_makes_the_year_missing(self):
         out = age_group_closures(self.rows(), ["a", "b"]).set_index(["GeoID", "Year"])
-        self.assertTrue(np.isnan(out.loc[(1, 2011), "k"]))
+        self.assertTrue(np.isnan(_num(out.loc[(1, 2011), "k"])))
 
     def test_missing_code_drops_the_row_and_zero_closures_use_the_count(self):
         out = age_group_closures(self.rows(), ["a", "b"])
@@ -133,8 +141,8 @@ class ForwardClosureTests(unittest.TestCase):
         self.assertEqual(out.loc[2010, "k_1y"], 2)
         self.assertEqual(out.loc[2010, "k_3y"], 2 + 3 + 4)
         self.assertEqual(out.loc[2010, "n_3y"], 300)
-        self.assertTrue(np.isnan(out.loc[2013, "k_1y"]))  # 2014 is missing
-        self.assertTrue(np.isnan(out.loc[2011, "k_3y"]))  # window needs 2014
+        self.assertTrue(np.isnan(_num(out.loc[2013, "k_1y"])))  # 2014 is missing
+        self.assertTrue(np.isnan(_num(out.loc[2011, "k_3y"])))  # window needs 2014
 
 
 if __name__ == "__main__":

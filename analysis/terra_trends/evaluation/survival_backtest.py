@@ -27,7 +27,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 from ..data_prep.bds import (
     COUNTY_AGE,
@@ -40,6 +39,7 @@ from ..data_prep.bds import (
 from ..models.survival import SurvivalModel, build_signal_table
 from ..paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 from .survival_fit import (
+    spearman_rho,
     FEATURES,
     PENALTIES,
     FittedSurvival,
@@ -88,7 +88,7 @@ def recent_growth(wages: pd.DataFrame, as_of: int) -> pd.Series:
     """
     w = _wide(wages)
     out = pd.Series(np.nan, index=w.index)
-    for end in sorted((y for y in w.columns if y <= as_of), reverse=True):
+    for end in sorted((int(y) for y in w.columns if int(y) <= as_of), reverse=True):
         start = end - 3
         if start not in w.columns:
             continue
@@ -202,7 +202,7 @@ def group_spearman(df: pd.DataFrame, score: str, target: str) -> dict:
     for _, g in df.dropna(subset=[score, target]).groupby(["Sector", "decision_year"]):
         if len(g) < 5 or g[score].nunique() < 2 or g[target].nunique() < 2:
             continue
-        rho = spearmanr(g[score], g[target]).statistic
+        rho = spearman_rho(g[score], g[target])
         if np.isfinite(rho):
             rhos.append(rho)
             sizes.append(len(g))
@@ -224,8 +224,8 @@ def paired_difference(df: pd.DataFrame, a: str, b: str, target: str) -> dict:
     for _, g in df.dropna(subset=[a, b, target]).groupby(["Sector", "decision_year"]):
         if len(g) < 5 or g[target].nunique() < 2:
             continue
-        ra = spearmanr(g[a], g[target]).statistic if g[a].nunique() > 1 else np.nan
-        rb = spearmanr(g[b], g[target]).statistic if g[b].nunique() > 1 else np.nan
+        ra = spearman_rho(g[a], g[target]) if g[a].nunique() > 1 else np.nan
+        rb = spearman_rho(g[b], g[target]) if g[b].nunique() > 1 else np.nan
         if np.isfinite(ra) and np.isfinite(rb):
             diffs.append(ra - rb)
     d = np.array(diffs)

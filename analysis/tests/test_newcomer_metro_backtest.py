@@ -23,6 +23,11 @@ XWALK_HEADER = (
 )
 
 
+def _num(value: object) -> float:
+    """A frame cell as a float (pandas types .loc lookups too loosely)."""
+    return float(np.asarray(value, dtype=float))
+
+
 class MetroScopeTests(unittest.TestCase):
     def test_only_metros_inside_the_state(self):
         rows = [
@@ -63,9 +68,9 @@ class MetroNewcomerTests(unittest.TestCase):
     def test_codes_are_summed_and_suppression_blanks_the_year(self):
         y = metro_sector_newcomers(self.rows()).set_index(["Sector", "Year"])
         prof = "Professional and business services"
-        self.assertTrue(np.isnan(y.loc[(prof, 2010), "k"]))  # NAICS 56 suppressed
+        self.assertTrue(np.isnan(_num(y.loc[(prof, 2010), "k"])))  # NAICS 56 suppressed
         self.assertEqual(y.loc[(prof, 2011), "k"], 15.0)
-        self.assertAlmostEqual(y.loc[("Retail trade", 2010), "n"], 5.0 / 0.10)
+        self.assertAlmostEqual(_num(y.loc[("Retail trade", 2010), "n"]), 5.0 / 0.10)
 
 
 def yearly(rows):
@@ -86,9 +91,9 @@ class OutcomeAndHistoryTests(unittest.TestCase):
 
     def test_past_rate_is_as_of_with_sector_fallback(self):
         rate = metro_past_rate(self.data(), 2010)  # BDS 2002-2008
-        self.assertAlmostEqual(rate.loc[("1", "A")], sum(range(2, 9)) / 700)
+        self.assertAlmostEqual(_num(rate.loc[("1", "A")]), sum(range(2, 9)) / 700)
         pooled = (sum(range(2, 9)) + 70) / 1400
-        self.assertAlmostEqual(rate.loc[("3", "A")], pooled)  # no history yet
+        self.assertAlmostEqual(_num(rate.loc[("3", "A")]), pooled)  # no history yet
 
     def test_later_years_do_not_change_past_rate(self):
         before = metro_past_rate(self.data(), 2010)
@@ -116,8 +121,10 @@ class AggregationTests(unittest.TestCase):
             ),
         )
         out = aggregate_to_metro(scores, county_to_msa, weights).set_index("msa")
-        self.assertAlmostEqual(out.loc["m1", "risk_S"], (3 * 1 + 1 * 3) / 4)
-        self.assertAlmostEqual(out.loc["m2", "risk_S"], 15.0)  # no weights: plain mean
+        self.assertAlmostEqual(_num(out.loc["m1", "risk_S"]), (3 * 1 + 1 * 3) / 4)
+        self.assertAlmostEqual(
+            _num(out.loc["m2", "risk_S"]), 15.0
+        )  # no weights: plain mean
 
     def test_weights_come_from_two_years_before(self):
         sector_out = pd.DataFrame(

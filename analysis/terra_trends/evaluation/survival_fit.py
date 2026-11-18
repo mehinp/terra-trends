@@ -20,6 +20,7 @@ import argparse
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -70,6 +71,11 @@ WINSOR = (1, 99)  # feature clipping percentiles, fitted on training rows
 # ----------------------------------------------------------------------------------------------
 # Data
 # ----------------------------------------------------------------------------------------------
+
+
+def spearman_rho(a, b) -> float:
+    """Spearman rank correlation (scipy types the result as a bare tuple)."""
+    return float(cast(float, spearmanr(a, b)[0]))
 
 
 def features_from_signals(df: pd.DataFrame) -> pd.DataFrame:
@@ -247,7 +253,7 @@ def hand_set_risk(df: pd.DataFrame) -> np.ndarray:
         + np.log(df["saturation_ratio"].map(_saturation_mult))
         + np.log(df["emp_volatility"].map(_volatility_mult))
     )
-    return -survival_log_odds.to_numpy(float)
+    return -np.asarray(survival_log_odds, dtype=float)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -268,7 +274,7 @@ def ranking_scores(df: pd.DataFrame, score: np.ndarray) -> dict:
     for _, g in d.groupby(["Sector", "Year"]):
         if len(g) < 5 or g["score"].nunique() < 2:
             continue
-        rho = spearmanr(g["score"], g["rate"]).statistic
+        rho = spearman_rho(g["score"], g["rate"])
         if np.isfinite(rho):
             rhos.append(rho)
             sizes.append(len(g))
@@ -498,7 +504,7 @@ def churn_checks(
     ).round(4)
 
     def rho(a, b):
-        return round(float(spearmanr(a, b).statistic), 3)
+        return round(spearman_rho(a, b), 3)
 
     return {
         "counties": len(both),
