@@ -1,10 +1,11 @@
 import { useMapState } from "@/Map";
+import { countyFromArea } from "@/lib/mapCounty";
 import { VALID_HORIZONS, VALID_SECTORS } from "@/constants/sectors";
 import type { InferenceRequest, RankedCounty } from "@/types/businesses";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { countyGdpData } from "@/data/countyGdp";
 import { BusinessesTab } from "@/components/BusinessesTab";
+import { STATE_NAMES } from "@/lib/nationalData";
 
 function statusMessage(status: string, notes: string): { label: string; detail: string } | null {
 	if (status === "ok" && notes.trim() === "") return null;
@@ -150,10 +151,17 @@ function Demographics() {
 }
 **/
 
-function GdpChart({ countyName }: { countyName: string }) {
-	const entry = countyGdpData[countyName.toLowerCase()];
-	const data = entry?.data ?? countyGdpData["georgia"].data;
-	const label = entry ? `${entry.name} County` : "Georgia (state)";
+function GdpChart({ areaFips }: { areaFips: string }) {
+	const { nationalData } = useMapState();
+	const index = nationalData?.areaByFips.get(areaFips);
+	const area = nationalData && index !== undefined ? nationalData.areas[index] : undefined;
+	if (!nationalData || !area) return null;
+
+	const data = nationalData.gdpYears.map((year, i) => ({
+		year: String(year),
+		gdpChange: area.gdp[i],
+	}));
+	const label = area.name;
 
 	const hasNegative = data.some((d) => (d.gdpChange ?? 0) < 0);
 
@@ -225,9 +233,9 @@ function InferenceForm() {
 	return (
 		<div className="p-6 flex flex-col gap-5 overflow-y-auto">
 		<div className="flex flex-col gap-2">
-		<h2 className="text-xl font-bold text-slate-800">Rank Georgia counties</h2>
+		<h2 className="text-xl font-bold text-slate-800">Rank US counties</h2>
 		<p className="text-sm text-slate-600">
-		Enter your business details to rank all 159 Georgia counties by expansion potential.
+		Enter your business details to rank every US county by expansion potential.
 			</p>
 		</div>
 
@@ -362,11 +370,17 @@ function InferenceForm() {
 }
 
 //antony
-function RankedCountyCard({ county }: { county: RankedCounty }) {
+function RankedCountyCard({ county, onSelect }: { county: RankedCounty; onSelect: () => void }) {
 	const warning = statusMessage(county.status, county.notes);
 
 	return (
-		<div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-2">
+		<div
+		role="button"
+		tabIndex={0}
+		onClick={onSelect}
+		onKeyDown={(e) => { if (e.key === "Enter") onSelect(); }}
+		className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-2 cursor-pointer hover:border-blue-300"
+		>
 		<div className="flex items-start justify-between gap-3">
 		<div>
 		<p className="text-xs text-slate-400 font-semibold tracking-wide">
@@ -398,26 +412,56 @@ function RankedCountyCard({ county }: { county: RankedCounty }) {
 	);
 }
 
+const PAGE_SIZE = 100;
+
 function RankedCountiesList() {
-	const { rankedCounties } = useMapState();
+	const { rankedCounties, focusState, nationalData, setCounty } = useMapState();
+	const [shown, setShown] = useState(PAGE_SIZE);
 
-	const topCounties = useMemo(() => rankedCounties.slice(0, 159), [rankedCounties]);
+	// Rankings are national; focusing a state shows that state's counties in rank order.
+	const visible = useMemo(
+		() =>
+			rankedCounties.filter(
+				(c) => c.status === "ok" && (!focusState || c.state === focusState),
+			),
+		[rankedCounties, focusState],
+	);
 
-	if (topCounties.length === 0) {
+	useEffect(() => setShown(PAGE_SIZE), [visible]);
+
+	if (rankedCounties.length === 0) {
 		return null;
 	}
+
+	const select = (fips: string) => {
+		const index = nationalData?.areaByFips.get(fips);
+		if (nationalData && index !== undefined) setCounty(countyFromArea(nationalData.areas[index]));
+	};
 
 	return (
 		<div className="flex flex-col gap-3 p-3 h-full overflow-scroll">
 		<div className="bg-slate-50 rounded-2xl p-3 text-sm text-slate-600 border border-slate-200">
-		Showing <span className="font-semibold">{topCounties.length}</span> ranked Georgia counties.
+		Showing <span className="font-semibold">{Math.min(shown, visible.length).toLocaleString()}</span> of{" "}
+		<span className="font-semibold">{visible.length.toLocaleString()}</span>{" "}
+		ranked {focusState ? `${STATE_NAMES[focusState] ?? focusState} ` : "US "}counties.
 			</div>
-		{topCounties.map((county) => (
-			<RankedCountyCard key={county.id} county={county} />
+		{visible.slice(0, shown).map((county) => (
+			<RankedCountyCard key={county.id} county={county} onSelect={() => select(county.fips)} />
 		))}
+		{shown < visible.length && (
+			<button
+			type="button"
+			onClick={() => setShown((n) => n + PAGE_SIZE)}
+			className="p-3 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50"
+			>
+			Show {Math.min(PAGE_SIZE, visible.length - shown)} more
+			</button>
+		)}
 		</div>
 	);
-}function SidebarTab({
+}
+
+function SidebarTab({
 	tab,
 	currTab,
 	setCurrTab,
@@ -444,6 +488,7 @@ function RankedCountiesList() {
 export default function Sidebar(): React.JSX.Element {
 	const {
 		county,
+		clearCounty,
 		businessType,
 		//setBusinessType,
 		rankedCounties,
@@ -473,8 +518,17 @@ export default function Sidebar(): React.JSX.Element {
 		<>
 		<div className="flex items-center justify-between py-4 px-3 border-b border-slate-200">
 		<div>
+		{county && (
+			<button
+			type="button"
+			onClick={clearCounty}
+			className="text-xs text-blue-600 hover:underline mb-1"
+			>
+			&larr; All ranked counties
+			</button>
+		)}
 		<p className="text-slate-800 font-bold text-xl">
-		{county ? `${county.name} County` : "County Rankings"}
+		{county ? county.label : "County Rankings"}
 		</p>
 		<p className="text-sm text-slate-500">
 		{businessType ?? "Selected sector"}
@@ -552,7 +606,7 @@ export default function Sidebar(): React.JSX.Element {
 								</div>
 							) : null;
 						})()}
-						<GdpChart countyName={county.name} />
+						{county.areaFips && <GdpChart areaFips={county.areaFips} />}
 					</div>
 				) : (
 				<RankedCountiesList />

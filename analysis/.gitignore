@@ -16,3 +16,6 @@ rankings/
 # IDE
 .idea/
 .vscode/
+
+# Downloaded external datasets
+data/external/

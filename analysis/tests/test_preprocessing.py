@@ -11,17 +11,21 @@ import pandas as pd
 import torch
 
 from terra_trends.data_prep.preprocessing import (
+    CLASS_BINS,
+    IGNORE_INDEX,
     MACRO_FEATURES,
+    TRAIN_END_YEAR,
+    VAL_END_YEAR,
     SECTOR_COLS,
     SECTOR_TO_QCEW,
-    SplitYears,
     TerraDataset,
-    apply_statistics,
+    _moments,
     build_samples,
-    fit_statistics,
     get_neighbor_avg,
     prepare_data,
 )
+
+SEQ_LEN = 6
 
 
 def training_fixture():
@@ -61,7 +65,8 @@ class PreprocessingTests(unittest.TestCase):
     def test_arrays_cover_counties_years_and_sectors(self):
         data = self.data
         self.assertEqual(data.sector_arr.shape, (2, 19, len(SECTOR_COLS)))
-        self.assertEqual(data.rolling_arr.shape, data.sector_arr.shape)
+        self.assertEqual(data.imputed_arr.shape, data.sector_arr.shape)
+        self.assertEqual(data.neighbor_arr.shape, data.sector_arr.shape)
         self.assertEqual(data.label_arr.shape, data.sector_arr.shape)
         self.assertEqual(data.macro_arr.shape, (2, 19, len(MACRO_FEATURES)))
         self.assertEqual(data.qcew_arr.shape, (2, 19, len(SECTOR_COLS), 2))
@@ -76,118 +81,167 @@ class PreprocessingTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(data.qcew_arr[:, :, agriculture_index, :], 0)
 
-    def test_sample_splits_preserve_year_boundaries_and_feature_order(self):
+    def test_scalers_and_bounds_use_only_training_years(self):
+        train = self.frame[self.frame["Year"] <= TRAIN_END_YEAR]
+        sector = SECTOR_COLS[1]
+        lo, hi = self.data.sector_winsor_bounds[sector]
+        self.assertAlmostEqual(lo, np.percentile(train[sector].dropna(), 2))
+        self.assertAlmostEqual(
+            _moments(self.data.sector_scalers[sector])[0],
+            train[sector].clip(lo, hi).mean(),
+        )
+        feature = MACRO_FEATURES[0]
+        self.assertAlmostEqual(
+            _moments(self.data.macro_scalers[feature])[0], train[feature].mean()
+        )
+
+    def test_missing_values_are_flagged_and_never_filled_from_the_future(self):
+        data = self.data
+        # Row 6 is Appling in 2011; sector 0 is missing only there.
+        year_index = data.year2idx[2011]
+        self.assertEqual(data.imputed_arr[0, year_index, 0], 1.0)
+        self.assertEqual(data.imputed_arr[0, year_index - 1, 0], 0.0)
+        np.testing.assert_allclose(
+            data.sector_arr[0, year_index, 0], data.sector_arr[0, year_index - 1, 0]
+        )
+        # With no earlier observation a value becomes the training mean (0).
+        frame = self.frame.copy()
+        frame.loc[frame["County"] == "Appling, GA", SECTOR_COLS[2]] = np.nan
+        frame.loc[
+            (frame["County"] == "Appling, GA") & (frame["Year"] == 2012), SECTOR_COLS[2]
+        ] = 5.0
+        path = Path(self.directory.name) / "leading_gap.csv"
+        frame.to_csv(path, index=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            other = prepare_data(path)
+        self.assertEqual(other.imputed_arr[0, other.year2idx[2011], 2], 1.0)
+        self.assertEqual(other.sector_arr[0, other.year2idx[2011], 2], 0.0)
+
+    def test_labels_use_only_years_from_the_target_year_forward(self):
+        data = self.data
+        sector = SECTOR_COLS[3]
+        si = SECTOR_COLS.index(sector)
+        lo, hi = data.sector_winsor_bounds[sector]
+        series = (
+            self.frame[self.frame["County"] == "Appling, GA"]
+            .set_index("Year")[sector]
+            .clip(lo, hi)
+        )
+        for year in (2010, 2020):
+            expected = series.loc[year : year + 2].mean()
+            expected_class = int(np.searchsorted(CLASS_BINS[1:-1], expected))
+            self.assertEqual(data.label_arr[0, data.year2idx[year], si], expected_class)
+        # The final year has a single observation, so it is ignored.
+        self.assertEqual(data.label_arr[0, data.year2idx[2023], si], IGNORE_INDEX)
+
+    def test_sample_splits_are_chronological_by_last_label_year(self):
+        windows = {}
         for split in ("train", "val", "test"):
             with self.subTest(split=split):
-                samples = build_samples(self.data, split)
+                samples = build_samples(self.data, split, seq_len=SEQ_LEN)
                 self.assertGreater(len(samples), 0)
+                windows[split] = {sample[2] for sample in samples}
                 for county, sector, start, features, labels in samples:
-                    target_years = self.data.years[start + 10 : start + 13]
+                    last = min(start + SEQ_LEN + 4, len(self.data.years) - 1)
+                    last_year = self.data.years[last]
                     if split == "train":
-                        self.assertLessEqual(max(target_years), 2018)
+                        self.assertLessEqual(last_year, TRAIN_END_YEAR)
                     elif split == "val":
-                        self.assertEqual(max(target_years), 2019)
+                        self.assertGreater(last_year, TRAIN_END_YEAR)
+                        self.assertLessEqual(last_year, VAL_END_YEAR)
                     else:
-                        self.assertGreaterEqual(min(target_years), 2020)
-                    self.assertEqual(features.shape, (10, self.data.input_size))
+                        self.assertGreater(last_year, VAL_END_YEAR)
+                    self.assertEqual(features.shape, (SEQ_LEN, self.data.input_size))
                     np.testing.assert_array_equal(
                         labels,
-                        self.data.label_arr[county, start + 10 : start + 13, sector],
+                        self.data.label_arr[
+                            county, start + SEQ_LEN : start + SEQ_LEN + 3, sector
+                        ],
                     )
-                county, sector, start, features, _ = samples[0]
-                np.testing.assert_array_equal(
-                    features[:, : len(MACRO_FEATURES)],
-                    self.data.macro_arr[county, start : start + 10],
-                )
-                np.testing.assert_array_equal(
-                    features[:, len(MACRO_FEATURES) + 1],
-                    self.data.sector_arr[1 - county, start : start + 10, sector],
-                )
-                self.assertEqual(
-                    get_neighbor_avg(self.data, county, sector, start, n=0), 0
-                )
-
-    def test_samples_straddling_a_boundary_belong_to_no_split(self):
-        # Targets 2018-2020 mix train and test years, so no split may use them.
-        straddling = self.data.years.index(2018) - 10
-        for split in ("train", "val", "test"):
-            starts = {sample[2] for sample in build_samples(self.data, split)}
-            self.assertNotIn(straddling, starts, split)
-
-    def test_split_years_are_configurable(self):
-        years = SplitYears(train_start=2005, train_end=2014, val_end=2015)
-        with contextlib.redirect_stdout(io.StringIO()):
-            data = prepare_data(self.path, split_years=years)
-        self.assertEqual(data.split_years, years)
-        counts = {}
-        for split in ("train", "val", "test"):
-            samples = build_samples(data, split, seq_len=5, forecast_horizon=2)
-            counts[split] = len(samples)
-            for _, _, start, _, _ in samples:
-                targets = data.years[start + 5 : start + 7]
-                if split == "train":
-                    self.assertTrue(2005 <= min(targets) and max(targets) <= 2014)
-                elif split == "val":
-                    self.assertTrue(2014 < max(targets) <= 2015)
-                else:
-                    self.assertGreater(min(targets), 2015)
-        self.assertTrue(all(counts.values()), counts)
-
-    def test_invalid_split_years_are_rejected(self):
-        for args in ((2010, 2005, 2015), (2002, 2018, 2018)):
-            with self.assertRaises(ValueError):
-                SplitYears(*args)
-
-    def test_statistics_are_learned_from_train_years_only(self):
-        changed = self.frame.copy()
-        future = changed["Year"] > 2018
-        numeric = [c for c in changed.columns if c not in ("County", "GeoID", "Year")]
-        changed.loc[future, numeric] = changed.loc[future, numeric] * 10 + 7
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            before = fit_statistics(self.frame)
-            after = fit_statistics(changed)
-            data_before = apply_statistics(self.frame, before)
-            data_after = apply_statistics(changed, after)
-
-        self.assertEqual(before.sector_winsor_bounds, after.sector_winsor_bounds)
-        self.assertEqual(before.fill_means, after.fill_means)
-        for sector in SECTOR_COLS:
-            np.testing.assert_array_equal(
-                before.sector_scalers[sector].mean_,
-                after.sector_scalers[sector].mean_,
-            )
-            np.testing.assert_array_equal(
-                before.sector_scalers[sector].scale_,
-                after.sector_scalers[sector].scale_,
-            )
-        for feature in MACRO_FEATURES:
-            np.testing.assert_array_equal(
-                before.macro_scalers[feature].mean_, after.macro_scalers[feature].mean_
-            )
-        for key, scaler in before.qcew_scalers.items():
-            np.testing.assert_array_equal(scaler.mean_, after.qcew_scalers[key].mean_)
+        self.assertLess(max(windows["train"]), min(windows["val"]))
+        self.assertLess(max(windows["val"]), min(windows["test"]))
+        county, sector, start, features, _ = build_samples(
+            self.data, "train", seq_len=SEQ_LEN
+        )[0]
         np.testing.assert_array_equal(
-            data_before.class_weights, data_after.class_weights
+            features[:, : len(MACRO_FEATURES)],
+            self.data.macro_arr[county, start : start + SEQ_LEN],
         )
-        # Inputs for train years are unchanged by what happens afterwards.
-        train = [i for i, y in enumerate(data_before.years) if y <= 2018]
-        for name in ("sector_arr", "macro_arr", "qcew_arr", "label_arr"):
-            np.testing.assert_array_equal(
-                getattr(data_before, name)[:, train],
-                getattr(data_after, name)[:, train],
-                name,
+        np.testing.assert_array_equal(
+            features[:, len(MACRO_FEATURES) + 2],
+            self.data.imputed_arr[county, start : start + SEQ_LEN, sector],
+        )
+
+    def test_neighbor_feature_averages_all_reporting_neighbors(self):
+        data = self.data
+        year_index = data.year2idx[2011]
+        # County 1's only neighbor in the data is county 0, which is missing
+        # sector 0 in 2011, so there is nothing to average.
+        self.assertEqual(data.neighbor_arr[1, year_index, 0], 0.0)
+        self.assertEqual(get_neighbor_avg(data, 1, 0, year_index), 0.0)
+        self.assertEqual(
+            data.neighbor_arr[1, year_index, 1], data.sector_arr[0, year_index, 1]
+        )
+        self.assertEqual(get_neighbor_avg(data, 0, 1, year_index, n=0), 0)
+        # Neighbors are not truncated to the first three.
+        neighbors = {13001: [13005, 99991, 99992, 99993, 99994]}
+        with contextlib.redirect_stdout(io.StringIO()):
+            other = prepare_data(self.path, neighbors=neighbors)
+        self.assertEqual(other.neighbor_arr[0, 3, 1], other.sector_arr[1, 3, 1])
+
+    def test_extra_county_and_sector_features_extend_the_inputs(self):
+        county_extra = self.frame[["County", "Year"]].assign(
+            shock=np.where(self.frame["Year"] == 2020, -5.0, 1.0)
+        )
+        sector_extra = (
+            self.frame[["County", "Year"]]
+            .assign(Sector=SECTOR_COLS[0], entry_rate=2.0)
+            .iloc[:-1]
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            data = prepare_data(
+                self.path,
+                extra_county_features=county_extra,
+                extra_sector_features=sector_extra,
             )
+        self.assertEqual(data.macro_features[-1], "shock")
+        self.assertEqual(data.macro_arr.shape[-1], len(MACRO_FEATURES) + 1)
+        self.assertEqual(data.input_size, len(MACRO_FEATURES) + 5 + 1 + 1)
+        assert data.extra_arr is not None
+        self.assertEqual(data.extra_arr.shape, (2, 19, len(SECTOR_COLS), 1))
+        # Sectors without the extra feature get the training mean (0 scaled).
+        self.assertTrue((data.extra_arr[:, :, 1:, :] == 0).all())
+        samples = build_samples(data, "train", seq_len=SEQ_LEN)
+        self.assertEqual(samples[0][3].shape, (SEQ_LEN, data.input_size))
+
+    def test_relative_label_mode_uses_training_quartile_bins(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            relative = prepare_data(self.path, label_mode="relative")
+        bins = relative.class_bins
+        self.assertEqual(len(bins), 5)
+        self.assertEqual((bins[0], bins[-1]), (-np.inf, np.inf))
+        self.assertEqual(bins, sorted(bins))
+        self.assertNotEqual(bins, list(CLASS_BINS))
+        # Within a sector and year the cross-county mean is removed, so two
+        # counties always sit on opposite sides of it.
+        valid = (relative.label_arr[0] != IGNORE_INDEX) & (
+            relative.label_arr[1] != IGNORE_INDEX
+        )
+        self.assertTrue(
+            (relative.label_arr[0][valid] != relative.label_arr[1][valid]).mean() > 0.5
+        )
+        with self.assertRaisesRegex(ValueError, "label_mode"):
+            prepare_data(self.path, label_mode="bogus")
 
     def test_dataset_returns_training_tensor_types(self):
-        samples = build_samples(self.data, "train")
+        samples = build_samples(self.data, "train", seq_len=SEQ_LEN)
         dataset = TerraDataset(samples)
         self.assertEqual(len(dataset), len(samples))
         county, sector, year, features, labels = dataset[0]
         for index in (county, sector, year, labels):
             self.assertEqual(index.dtype, torch.long)
         self.assertEqual(features.dtype, torch.float32)
-        self.assertEqual(features.shape, (10, self.data.input_size))
+        self.assertEqual(features.shape, (SEQ_LEN, self.data.input_size))
 
     def test_separate_preparations_do_not_share_arrays_or_scalers(self):
         path = Path(self.directory.name) / "one_county.csv"

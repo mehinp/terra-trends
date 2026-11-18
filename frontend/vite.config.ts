@@ -76,10 +76,14 @@ function businessesApiPlugin(): Plugin {
 // and copy them into dist/data/ after the production build.
 // ---------------------------------------------------------------------------
 
-const ANALYSIS_DATA_FILES: [string, string][] = [
-    [path.resolve(__dirname, "../analysis/data/merged_data_v2.csv"),                    "merged_data_v2.csv"],
-    [path.resolve(__dirname, "../analysis/data/qcew_long.csv"),                         "qcew_long.csv"],
-    [path.resolve(__dirname, "../analysis/train_inference_scripts/static_forecasts.csv"), "static_forecasts.csv"],
+// Nationwide data bundle built by analysis/terra_trends/pipeline/national_bundle.py
+// (terra-trends-build-bundle). The browser never sees the raw CSVs.
+const BUNDLE_DIR = path.resolve(__dirname, "../analysis/data/bundle");
+const ANALYSIS_DATA_FILES: [string, string, string][] = [
+    [path.join(BUNDLE_DIR, "counties.json"),     "counties.json",     "application/json; charset=utf-8"],
+    [path.join(BUNDLE_DIR, "forecasts.bin"),     "forecasts.bin",     "application/octet-stream"],
+    [path.join(BUNDLE_DIR, "signals.bin"),       "signals.bin",       "application/octet-stream"],
+    [path.join(BUNDLE_DIR, "counties-10m.json"), "counties-10m.json", "application/json; charset=utf-8"],
 ];
 
 function createAnalysisDataMiddleware(): Connect.NextHandleFunction {
@@ -90,10 +94,10 @@ function createAnalysisDataMiddleware(): Connect.NextHandleFunction {
         const entry = ANALYSIS_DATA_FILES.find(([, name]) => name === filename);
         if (!entry) return next();
 
-        const [srcPath] = entry;
+        const [srcPath, , contentType] = entry;
         if (!existsSync(srcPath)) return next();
 
-        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Type", contentType);
         res.setHeader("Cache-Control", "public, max-age=86400");
         createReadStream(srcPath).pipe(res as unknown as NodeJS.WritableStream);
     };
