@@ -13,7 +13,6 @@ export const VALID_SECTORS = [
   "Natural resources and mining",
   "Nondurable goods manufacturing",
   "Other services (except government and government enterprises)",
-  "Private industries",
   "Professional and business services",
   "Real estate and rental and leasing",
   "Retail trade",

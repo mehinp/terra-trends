@@ -8,7 +8,7 @@ type Competitor = {
     rank: number;
 };
 
-async function fetchCompetitors(countyName: string, type?: string): Promise<Competitor[]> {
+async function fetchCompetitors(countyName: string, state: string | null, type?: string): Promise<Competitor[]> {
     const params = new URLSearchParams({
         county: countyName,
         include: "market_share,opportunity,viability",
@@ -17,6 +17,7 @@ async function fetchCompetitors(countyName: string, type?: string): Promise<Comp
         w3: "0.2",
     });
 
+    if (state) params.set("state", state);
     if (type) params.set("type", type);
 
     const baseUrl = import.meta.env.VITE_COMPETITION_API_URL ?? "http://localhost:8000";
@@ -78,7 +79,7 @@ export function BusinessesTab() {
             setIsFetching(true);
             setError(null);
             try {
-                const results = await fetchCompetitors(county.name, businessType ?? undefined);
+                const results = await fetchCompetitors(county.name, county.state, businessType ?? undefined);
                 if (!cancelled) setCompetitors(results);
             } catch (err) {
                 if (!cancelled) {
@@ -117,7 +118,7 @@ export function BusinessesTab() {
     if (competitors.length === 0) {
         return (
             <div className="p-6 text-slate-600">
-                No competitor data available for {county.name} County.
+                No competitor data available for {county.label}.
             </div>
         );
     }
@@ -125,7 +126,7 @@ export function BusinessesTab() {
     return (
         <div className="flex flex-col gap-3 p-3 h-full overflow-scroll">
             <div className="bg-slate-50 rounded-2xl p-3 text-sm text-slate-600 border border-slate-200">
-                Ranked competitors in <span className="font-semibold">{county.name} County</span>
+                Ranked competitors in <span className="font-semibold">{county.label}</span>
             </div>
             {competitors.map((competitor) => (
                 <CompetitorCard

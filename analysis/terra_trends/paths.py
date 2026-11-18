@@ -4,6 +4,8 @@ from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _ANALYSIS_DIR = _PACKAGE_DIR.parent
+# Checkout root for data that is not shipped in the package (external, bundle).
+ANALYSIS_DIR = _ANALYSIS_DIR
 
 
 def _data_path(filename: str, checkout_path: str) -> Path:

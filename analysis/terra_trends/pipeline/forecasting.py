@@ -24,6 +24,7 @@ import torch
 from pathlib import Path
 from typing import Any
 from ..models.model import TerraLSTM
+from ..data_prep.preprocessing import Statistics, build_feature_arrays, feature_tensor
 import numpy as np
 import pandas as pd
 import warnings
@@ -56,97 +57,63 @@ def _load(
     return m, pkg
 
 
+_feature_cache: dict[str, Any] = {}
+
+
+def _features_for(df: pd.DataFrame, pkg: dict[str, Any]):
+    """Feature arrays for every checkpoint county and every year in df.
+
+    Built with the same code path as training, so scaling, winsorization,
+    forward-fill imputation, imputed flags and neighbor averages match. The
+    result is cached per (frame, checkpoint) because it covers all counties.
+    """
+    key = (id(df), id(pkg), len(df))
+    if _feature_cache.get("key") == key:
+        return _feature_cache["value"]
+
+    county2idx = pkg["county2idx"]
+    counties = sorted(county2idx, key=county2idx.__getitem__)
+    years = sorted(int(y) for y in df["Year"].unique())
+    stats = Statistics(
+        sector_scalers=pkg["sector_scalers"],
+        macro_scalers=pkg["macro_scalers"],
+        sector_winsor_bounds=pkg.get("sector_winsor_bounds", {}),
+        qcew_scalers=pkg.get("qcew_scalers", {}),
+    )
+    arrays = build_feature_arrays(
+        df, counties, years, pkg["county2fips"], pkg["ga_neighbors"], stats
+    )
+    value = (feature_tensor(arrays), years)
+    _feature_cache.update(key=key, value=value)
+    return value
+
+
 def _build_input(county, sector, df, pkg):
-    """Build normalized input sequence for one county/sector."""
+    """Build the model input sequence for one county/sector."""
     cfg = pkg["config"]
     seq_len = cfg["seq_len"]
     county2idx = pkg["county2idx"]
     sector2idx = pkg["sector2idx"]
-    year2idx = pkg["year2idx"]
-    sector_scalers = pkg["sector_scalers"]
-    macro_scalers = pkg["macro_scalers"]
-    macro_features = pkg["macro_features"]
-    ga_neighbors = pkg["ga_neighbors"]
-    county2fips = pkg["county2fips"]
-    # Winsorization bounds saved during training
-    winsor_bounds = pkg.get("sector_winsor_bounds", {})
 
     if county not in county2idx:
         raise ValueError(f"County '{county}' not found.")
     if sector not in sector2idx:
         raise ValueError(f"Sector '{sector}' not in model.")
 
-    county_idx = county2idx[county]
-    sector_idx = sector2idx[sector]
-
-    county_df = df[df["County"] == county].sort_values("Year").tail(seq_len)
-    if len(county_df) < seq_len:
+    county_rows = df[df["County"] == county]
+    if len(county_rows) < seq_len:
         raise ValueError(
-            f"Need {seq_len} years of data for {county}, only have {len(county_df)}"
+            f"Need {seq_len} years of data for {county}, only have {len(county_rows)}"
         )
 
-    fips = county2fips.get(county)
-    neighbor_fips = ga_neighbors.get(fips, [])[:3]
-    neighbor_counties = []
-    fips2county = {v: k for k, v in county2fips.items()}
-    for nf in neighbor_fips:
-        nc = fips2county.get(nf)
-        if nc and nc in df["County"].values:
-            neighbor_counties.append(nc)
+    features, years = _features_for(df, pkg)
+    county_idx = county2idx[county]
+    sector_idx = sector2idx[sector]
+    window = features[county_idx, -seq_len:, sector_idx]
 
-    x_seq = []
-    start_year = county_df["Year"].iloc[0]
-    yi_start = year2idx.get(start_year, 0)
-
-    lo, hi = winsor_bounds.get(sector, (-np.inf, np.inf))
-    qcew_scalers = pkg.get("qcew_scalers", {})
-    sector_to_qcew = pkg.get("sector_to_qcew", {})
-    qcew_prefix = sector_to_qcew.get(sector)
-
-    for _, row in county_df.iterrows():
-        macro_vec = []
-        for feat in macro_features:
-            val = row.get(feat, np.nan)
-            if pd.isna(val):
-                val = macro_scalers[feat].mean_[0]
-            macro_vec.append(macro_scalers[feat].transform([[val]])[0][0])
-
-        sv = row.get(sector, np.nan)
-        if pd.isna(sv):
-            sv = sector_scalers[sector].mean_[0]
-        sv = float(np.clip(sv, lo, hi))
-        sector_norm = sector_scalers[sector].transform([[sv]])[0][0]
-
-        neighbor_vals = []
-        for nc in neighbor_counties:
-            nr = df[(df["County"] == nc) & (df["Year"] == row["Year"])]
-            if not nr.empty:
-                nv = nr[sector].values[0]
-                if not pd.isna(nv):
-                    nv = float(np.clip(nv, lo, hi))
-                    neighbor_vals.append(sector_scalers[sector].transform([[nv]])[0][0])
-        neighbor_avg = float(np.mean(neighbor_vals)) if neighbor_vals else 0.0
-
-        # QCEW features: employment_growth_rate and wage_growth_rate
-        qcew_emp = qcew_wage = 0.0
-        if qcew_prefix is not None:
-            emp_col = f"{qcew_prefix}_employment_growth_rate"
-            wage_col = f"{qcew_prefix}_wage_growth_rate"
-            for feat_idx, col in enumerate([emp_col, wage_col]):
-                val = row.get(col, np.nan)
-                scaler = qcew_scalers.get((sector, feat_idx))
-                if pd.isna(val) or scaler is None:
-                    norm = 0.0
-                else:
-                    norm = float(scaler.transform([[val]])[0][0])
-                if feat_idx == 0:
-                    qcew_emp = norm
-                else:
-                    qcew_wage = norm
-
-        x_seq.append(macro_vec + [sector_norm, neighbor_avg, 0.0, qcew_emp, qcew_wage])
-
-    x_t = torch.tensor([x_seq], dtype=torch.float32)
+    year2idx = pkg["year2idx"]
+    yi_start = year2idx.get(years[-seq_len], 0)
+    x_t = torch.tensor(window[None], dtype=torch.float32)
     ci_t = torch.tensor([county_idx], dtype=torch.long)
     si_t = torch.tensor([sector_idx], dtype=torch.long)
     yi_t = torch.tensor([yi_start], dtype=torch.long)
@@ -154,9 +121,62 @@ def _build_input(county, sector, df, pkg):
     return x_t, ci_t, si_t, yi_t
 
 
-def _probs_to_expected_growth(probs, class_growth_rates):
-    """Expected annual growth rate from class probability distribution."""
-    return sum(probs[c] * class_growth_rates[c] for c in range(len(probs)))
+HORIZON_YEARS = {"1y": 1, "3y": 3, "5y": 5}
+SMALL_COUNTY_POPULATION = 40_000
+
+
+def summarize_forecasts(
+    probs: np.ndarray,
+    county_pop: np.ndarray | None,
+    class_growth_rates: dict,
+    regional_premium: float = 0.008,
+    national_avg: float = 0.02,
+) -> dict[str, dict[str, np.ndarray]]:
+    """Turn class probabilities into 1y/3y/5y growth summaries for many series.
+
+    probs has shape [N, H, 4] (N county-sector series, H forecast steps).
+    Counties under 40k population have their probabilities pulled toward
+    uniform (single establishments swing small-county sector figures):
+        alpha = clip(pop / 40_000, 0, 1);  p' = alpha * p + (1 - alpha) * 0.25
+    The five-year horizon repeats the last modeled step. Revenue scoring merges
+    moderate and strong into one "growing" signal because the boundary between
+    them is unreliable: revenue_score = p_growing + 0.2 * p_flat.
+    regional_premium is a flat extra annual growth credited to the region in
+    economic_adjustment (0.008 reproduces the original Georgia setting).
+    """
+    probs = np.asarray(probs, dtype=float)
+    if county_pop is not None:
+        pop = np.asarray(county_pop, dtype=float)
+        small = np.isfinite(pop) & (pop < SMALL_COUNTY_POPULATION)
+        alpha = np.where(small, np.clip(pop / SMALL_COUNTY_POPULATION, 0.0, 1.0), 1.0)
+        probs = alpha[:, None, None] * probs + (1.0 - alpha[:, None, None]) * 0.25
+
+    class_rates = np.array([class_growth_rates[c] for c in range(probs.shape[-1])])
+    step_rates = probs @ class_rates  # [N, H]
+    steps = probs.shape[1]
+    extra = max(0, 5 - steps)
+    step_rates = np.concatenate(
+        [step_rates, np.repeat(step_rates[:, -1:], extra, 1)], 1
+    )
+    all_probs = np.concatenate([probs, np.repeat(probs[:, -1:, :], extra, 1)], 1)
+
+    results = {}
+    for label, years in HORIZON_YEARS.items():
+        compound = np.prod(1.0 + step_rates[:, :years], axis=1)
+        avg_probs = all_probs[:, :years, :].mean(axis=1)
+        economic = (
+            compound / (1.0 + national_avg) ** years * (1.0 + regional_premium) ** years
+        )
+        results[label] = {
+            "compound_multiplier": compound,
+            "total_growth": compound - 1.0,
+            "annual_growth_rate": compound ** (1.0 / years) - 1.0,
+            "economic_adjustment": np.maximum(0.1, economic),
+            "revenue_score": avg_probs[:, 2] + avg_probs[:, 3] + 0.2 * avg_probs[:, 1],
+            "class_probs": avg_probs,
+            "predicted_rates": step_rates[:, :years],
+        }
+    return results
 
 
 def forecast_multiple_horizons(
@@ -166,6 +186,7 @@ def forecast_multiple_horizons(
     base_year: int = 2023,
     model_path: str | Path = "lstm_model_v2.pt",
     county_pop: float | None = None,
+    regional_premium: float = 0.008,
 ) -> dict:
     """
     Forecast 1Y, 3Y, 5Y horizons.
@@ -177,84 +198,32 @@ def forecast_multiple_horizons(
         County population. If provided and < 40,000, class probabilities are
         dampened toward uniform to reduce noise from small-county data artifacts.
         Pass None to skip dampening (e.g. if population data is unavailable).
+    regional_premium : float
+        Extra annual growth credited to the region (default: the original
+        Georgia setting). Use 0 for a state-agnostic model.
     """
     model, pkg = _load(model_path)
-
-    cfg = pkg["config"]
-    forecast_horizon = cfg["forecast_horizon"]
-    class_growth_rates = pkg["class_growth_rates"]
-    national_avg = 0.02
-    ga_premium_annual = 0.008
-
     x_t, ci_t, si_t, yi_t = _build_input(county, sector, df, pkg)
 
     with torch.no_grad():
-        logits = model(ci_t, si_t, yi_t, x_t)[0]  # [FORECAST_HORIZON, N_CLASSES]
-        probs = torch.softmax(logits, dim=-1).numpy()  # [FORECAST_HORIZON, N_CLASSES]
+        logits = model(ci_t, si_t, yi_t, x_t)  # [1, FORECAST_HORIZON, N_CLASSES]
+        probs = torch.softmax(logits, dim=-1).numpy()
 
-    # -------------------------------------------------------------------
-    # Small-county confidence dampening
-    # Counties under 40k pop have noisy sector metrics (one establishment
-    # can swing the contribution-to-GDP figure by 50+ pp). We pull class
-    # probabilities toward uniform proportionally to dampen extreme predictions
-    # without zeroing them out entirely.
-    #   alpha = clip(pop / 40_000, 0, 1)
-    #   adjusted_p[c] = alpha * raw_p[c] + (1 - alpha) * 0.25
-    # -------------------------------------------------------------------
-    if county_pop is not None and county_pop < 40_000:
-        alpha = float(np.clip(county_pop / 40_000, 0.0, 1.0))
-        probs = alpha * probs + (1.0 - alpha) * 0.25  # broadcasts over [HORIZON, 4]
-
-    annual_rates = [
-        _probs_to_expected_growth(probs[step], class_growth_rates)
-        for step in range(forecast_horizon)
-    ]
-
-    # Extend to 5 years by repeating the last step's distribution
-    all_probs = list(probs)
-    while len(annual_rates) < 5:
-        annual_rates.append(annual_rates[-1])
-        all_probs.append(all_probs[-1])
-
+    pop = None if county_pop is None else np.array([county_pop])
+    summary = summarize_forecasts(
+        probs, pop, pkg["class_growth_rates"], regional_premium=regional_premium
+    )
     results = {}
-
-    for label, n_years in [("1y", 1), ("3y", 3), ("5y", 5)]:
-        rates = annual_rates[:n_years]
-        step_probs_list = all_probs[:n_years]
-
-        compound = 1.0
-        for rate in rates:
-            compound *= 1 + rate
-
-        total_growth = compound - 1
-        annual_growth = compound ** (1 / n_years) - 1 if n_years > 0 else 0
-
-        ga_premium = (1 + ga_premium_annual) ** n_years
-        natl_compound = (1 + national_avg) ** n_years
-        econ_adj = (compound / natl_compound) * ga_premium
-
-        avg_probs = np.mean(step_probs_list, axis=0).tolist()
-
-        # -------------------------------------------------------------------
-        # Revenue scoring: collapse moderate+strong into a single "growing"
-        # signal. The model's moderate recall is only ~27% — the boundary
-        # between moderate and strong is unreliable, but the combined
-        # "any positive growth" prediction is much more robust.
-        # -------------------------------------------------------------------
-        p_growing = avg_probs[2] + avg_probs[3]  # moderate + strong
-        p_flat = avg_probs[1]
-        p_shrink = avg_probs[0]
-        revenue_score = p_growing * 1.0 + p_flat * 0.2 + p_shrink * 0.0
-
+    for label, values in summary.items():
+        rates = values["predicted_rates"][0].tolist()
         results[label] = {
-            "compound_multiplier": compound,
-            "total_growth": total_growth,
-            "annual_growth_rate": annual_growth,
-            "economic_adjustment": max(0.1, econ_adj),
-            "revenue_score": revenue_score,
-            "class_probs": avg_probs,
+            "compound_multiplier": float(values["compound_multiplier"][0]),
+            "total_growth": float(values["total_growth"][0]),
+            "annual_growth_rate": float(values["annual_growth_rate"][0]),
+            "economic_adjustment": float(values["economic_adjustment"][0]),
+            "revenue_score": float(values["revenue_score"][0]),
+            "class_probs": values["class_probs"][0].tolist(),
             "predicted_rates": rates,
             "year_by_year": [(base_year + i + 1, r) for i, r in enumerate(rates)],
         }
-
     return results

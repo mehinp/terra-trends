@@ -17,6 +17,12 @@ GOOGLE_MAPS_API_KEY=your-key npm run dev
 
 Open http://localhost:5173. No key? Use `VITE_DEBUG_DEMO_DATA=true npm run dev` for demo data.
 
+The map covers every US county (3,118 areas). Rankings are national; the State
+control zooms to a state and filters the ranked list. Scoring runs in the
+browser from a precomputed bundle in `analysis/data/bundle/` (forecasts, survival
+signals, county list, boundaries), which `vite` serves under `/data/`. Rebuild it
+after retraining; see "National model" below.
+
 ## Analysis
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
@@ -105,6 +111,34 @@ is unavailable.
 
 Training uses CUDA when available, then Apple MPS, then CPU. Set
 `TERRA_DEVICE=cpu` (or `cuda`/`mps`) to override the automatic choice.
+
+### National model
+
+The yearly LSTM is trained on all 50 states and DC. Counties are BEA areas
+(Virginia independent cities are merged with their counties; 13 islands and
+renamed Alaska areas have no neighbors, see `data_prep/national_data.py`).
+From `analysis/`:
+
+```bash
+# 1. Download BEA, QCEW, Census adjacency and map boundaries (~100 MB, no keys)
+uv run --locked python scripts/download_national_data.py
+# 2. Build the county-year table and neighbor lists
+uv run --locked python -m terra_trends.data_prep.national_data
+# 3. Train (hidden size 32, one layer is the best size tested; ~5 minutes)
+N=data/external/national
+uv run --locked terra-trends-train --data $N/merged_national.csv \
+  --neighbors $N/neighbors.json \
+  --macro-features Per_Capita_Personal_Income Real_GDP Percent_Change_Real_GDP \
+  --hidden-size 32 --num-layers 1 --county-emb-dim 8 --sector-emb-dim 8
+# 4. Rebuild the frontend bundle from the checkpoint
+cp lstm_model_v2.pt lstm_model_national.pt
+uv run --locked terra-trends-build-bundle
+```
+
+County unemployment and education are not available nationwide, so the national
+model uses three macro inputs instead of the five used for Georgia. The
+Georgia-only API (`terra_trends.api`) and `static_forecasts.csv` still use the
+Georgia model.
 
 ### Python formatting and linting
 
