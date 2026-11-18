@@ -19,6 +19,9 @@ class KalmanLevels:
     level: np.ndarray  # filtered level [county, year, sector], in standardised units
     variance: np.ndarray  # variance of the filtered level, same shape
     phi: np.ndarray  # chosen persistence per sector
+    signal_share: (
+        np.ndarray
+    )  # chosen share of variance treated as real signal (v) per sector
 
 
 def standardise(
@@ -44,9 +47,10 @@ def kalman_cube(scaled: np.ndarray, fit: slice) -> KalmanLevels:
     level = np.zeros((n_county, n_year, n_sector))
     variance = np.ones((n_county, n_year, n_sector))
     phis = np.zeros(n_sector)
+    shares = np.zeros(n_sector)
     for s in range(n_sector):
         x = scaled[:, :, s]
-        best: tuple[float, float, np.ndarray, np.ndarray] | None = None
+        best: tuple[float, float, float, np.ndarray, np.ndarray] | None = None
         for phi in PHI_GRID:
             for v in V_GRID:
                 noise, drift = 1.0 - v, v * (1 - phi**2)
@@ -69,7 +73,7 @@ def kalman_cube(scaled: np.ndarray, fit: slice) -> KalmanLevels:
                     lv[:, t], vr[:, t] = m, p
                 score = err / max(cnt, 1)
                 if best is None or score < best[0]:
-                    best = (score, phi, lv, vr)
+                    best = (score, phi, v, lv, vr)
         assert best is not None
-        _, phis[s], level[:, :, s], variance[:, :, s] = best
-    return KalmanLevels(level=level, variance=variance, phi=phis)
+        _, phis[s], shares[s], level[:, :, s], variance[:, :, s] = best
+    return KalmanLevels(level=level, variance=variance, phi=phis, signal_share=shares)
