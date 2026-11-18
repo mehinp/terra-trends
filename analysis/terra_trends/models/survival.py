@@ -177,6 +177,64 @@ def _volatility_mult(emp_volatility) -> float:
     return float(np.clip(1.0 - penalty, 0.85, 1.00))
 
 
+SIGNAL_COLUMNS = [
+    "emp_trend_3yr",
+    "wage_ratio",
+    "pci_ratio",
+    "saturation_ratio",
+    "emp_volatility",
+]
+
+
+def build_signal_table(qcew_path: str | Path, merged_path: str | Path) -> pd.DataFrame:
+    """
+    Precompute all QCEW-derived signals for every (County, Sector, Year).
+    Shared by the survival model and the offline fit against BDS outcomes.
+    """
+    long = pd.read_csv(qcew_path)
+    md = pd.read_csv(merged_path)
+
+    # Merge PCI from merged_data
+    pci_df = md[["GeoID", "Year", "Per_Capita_Personal_Income"]].drop_duplicates()
+    long = long.merge(pci_df, on=["GeoID", "Year"], how="left")
+
+    long = long.sort_values(["GeoID", "Sector", "Year"]).reset_index(drop=True)
+
+    # Signal 1: 3yr rolling avg employment growth
+    long["emp_trend_3yr"] = long.groupby(["GeoID", "Sector"])[
+        "employment_growth_rate"
+    ].transform(lambda x: x.rolling(3, min_periods=2).mean())
+
+    # Signal 2: wage ratio vs state sector median
+    state_med_wage = long.groupby(["Sector", "Year"])[
+        "avg_wage_per_employee"
+    ].transform("median")
+    long["wage_ratio"] = long["avg_wage_per_employee"] / state_med_wage
+
+    # Signal 3: PCI ratio vs state median
+    state_med_pci = md.groupby("Year")["Per_Capita_Personal_Income"].median()
+    long["pci_median"] = long["Year"].map(state_med_pci)
+    long["pci_ratio"] = long["Per_Capita_Personal_Income"] / long["pci_median"]
+
+    # Signal 4: saturation (establishments per 10k pop)
+    pop_df = md[["GeoID", "Year", "TOT_POP"]].drop_duplicates()
+    long = long.merge(pop_df, on=["GeoID", "Year"], how="left")
+    long["estabs_per_10k"] = long["avg_establishments"] / (long["TOT_POP"] / 10_000)
+    state_med_sat = long.groupby(["Sector", "Year"])["estabs_per_10k"].transform(
+        "median"
+    )
+    long["saturation_ratio"] = long["estabs_per_10k"] / state_med_sat
+
+    # Signal 5: employment volatility (5yr rolling std)
+    long["emp_volatility"] = long.groupby(["GeoID", "Sector"])[
+        "employment_growth_rate"
+    ].transform(lambda x: x.rolling(5, min_periods=3).std())
+
+    # Keep only the columns needed for lookup
+    keep = ["GeoID", "County", "Sector", "Year", *SIGNAL_COLUMNS]
+    return long[keep].copy()
+
+
 class SurvivalModel:
     """
     County- and sector-specific survival probability model.
@@ -190,66 +248,7 @@ class SurvivalModel:
     """
 
     def __init__(self, qcew_path: str | Path, merged_path: str | Path):
-        self._signals = self._build_signal_table(qcew_path, merged_path)
-
-    def _build_signal_table(
-        self, qcew_path: str | Path, merged_path: str | Path
-    ) -> pd.DataFrame:
-        """
-        Precompute all QCEW-derived signals for every (County, Sector, Year).
-        Called once at load time.
-        """
-        long = pd.read_csv(qcew_path)
-        md = pd.read_csv(merged_path)
-
-        # Merge PCI from merged_data
-        pci_df = md[["GeoID", "Year", "Per_Capita_Personal_Income"]].drop_duplicates()
-        long = long.merge(pci_df, on=["GeoID", "Year"], how="left")
-
-        long = long.sort_values(["GeoID", "Sector", "Year"]).reset_index(drop=True)
-
-        # Signal 1: 3yr rolling avg employment growth
-        long["emp_trend_3yr"] = long.groupby(["GeoID", "Sector"])[
-            "employment_growth_rate"
-        ].transform(lambda x: x.rolling(3, min_periods=2).mean())
-
-        # Signal 2: wage ratio vs state sector median
-        state_med_wage = long.groupby(["Sector", "Year"])[
-            "avg_wage_per_employee"
-        ].transform("median")
-        long["wage_ratio"] = long["avg_wage_per_employee"] / state_med_wage
-
-        # Signal 3: PCI ratio vs state median
-        state_med_pci = md.groupby("Year")["Per_Capita_Personal_Income"].median()
-        long["pci_median"] = long["Year"].map(state_med_pci)
-        long["pci_ratio"] = long["Per_Capita_Personal_Income"] / long["pci_median"]
-
-        # Signal 4: saturation (establishments per 10k pop)
-        pop_df = md[["GeoID", "Year", "TOT_POP"]].drop_duplicates()
-        long = long.merge(pop_df, on=["GeoID", "Year"], how="left")
-        long["estabs_per_10k"] = long["avg_establishments"] / (long["TOT_POP"] / 10_000)
-        state_med_sat = long.groupby(["Sector", "Year"])["estabs_per_10k"].transform(
-            "median"
-        )
-        long["saturation_ratio"] = long["estabs_per_10k"] / state_med_sat
-
-        # Signal 5: employment volatility (5yr rolling std)
-        long["emp_volatility"] = long.groupby(["GeoID", "Sector"])[
-            "employment_growth_rate"
-        ].transform(lambda x: x.rolling(5, min_periods=3).std())
-
-        # Keep only the columns needed for lookup
-        keep = [
-            "County",
-            "Sector",
-            "Year",
-            "emp_trend_3yr",
-            "wage_ratio",
-            "pci_ratio",
-            "saturation_ratio",
-            "emp_volatility",
-        ]
-        return long[keep].copy()
+        self._signals = build_signal_table(qcew_path, merged_path)
 
     def _get_signals(self, county: str, sector: str, forecast_year: int) -> dict:
         """
