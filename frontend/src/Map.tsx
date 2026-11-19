@@ -21,6 +21,8 @@ export type FormDraft = {
     employee_count: string;
     founding_year: string;
     horizon: "1y" | "3y" | "5y";
+    /** minimum county population as typed in the form; "" = the bundle's default */
+    min_population: string;
 };
 
 export type SidebarView = "rankings" | "sectors";
@@ -44,7 +46,7 @@ const sameSnapshot = (a: NavSnapshot, b: NavSnapshot) =>
     a.view === b.view && sameCounty(a.county, b.county) &&
     a.inferenceInputs === b.inferenceInputs && a.rankedCounties === b.rankedCounties;
 
-const EMPTY_FORM: FormDraft = { sector: "", revenue: "", employee_count: "", founding_year: "", horizon: "3y" };
+const EMPTY_FORM: FormDraft = { sector: "", revenue: "", employee_count: "", founding_year: "", horizon: "3y", min_population: "" };
 
 const MapContext = createContext<{
     // Represented by tuple of state id, and county id

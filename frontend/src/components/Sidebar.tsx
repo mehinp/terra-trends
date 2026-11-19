@@ -21,6 +21,12 @@ function statusMessage(status: string, notes: string): { label: string; detail: 
 			detail: "Population under 40,000. Revenue potential and sector data may be limited compared to larger markets.",
 		};
 	}
+	if (status === "excluded") {
+		return {
+			label: "Below your minimum market size",
+			detail: "This county has fewer people than the minimum set for this search, so it is not ranked. Start a new search with a lower minimum to include it.",
+		};
+	}
 	if (status === "error") {
 		return {
 			label: "Insufficient data",
@@ -96,6 +102,12 @@ function formatCurrency(value: number): string {
 function formatTopShare(rank: number, total: number): string {
 	const pct = (rank / total) * 100;
 	return pct < 1 ? `Top ${Math.max(0.1, Math.ceil(pct * 10) / 10).toFixed(1)}%` : `Top ${Math.ceil(pct)}%`;
+}
+
+function formatMarketSize(minPopulation: number): string {
+	if (minPopulation <= 0) return "Any size";
+	const short = minPopulation >= 1_000_000 ? `${minPopulation / 1_000_000}M` : `${minPopulation / 1000}k`;
+	return `${short}+ people`;
 }
 
 function formatPopulation(value: number): string {
@@ -249,6 +261,7 @@ function SearchHistory() {
 									`${entry.inputs.employee_count} staff`,
 									`est. ${entry.inputs.founding_year}`,
 									entry.inputs.horizon,
+									...(entry.inputs.min_population !== undefined ? [formatMarketSize(entry.inputs.min_population)] : []),
 								]}
 							/>
 							{entry.top && (
@@ -282,7 +295,9 @@ function SearchHistory() {
 function InferenceForm() {
 	const { runInference, isRunningInference, inferenceError } = useMapState();
 
-	const { formDraft: form, setFormDraft: setForm } = useMapState();
+	const { formDraft: form, setFormDraft: setForm, nationalData } = useMapState();
+	const marketSize = nationalData?.scoring.market_size;
+	const minPopulation = form.min_population !== "" ? form.min_population : String(marketSize?.default_min_population ?? "");
 
 	const [errors, setErrors] = useState<FormErrors>({});
 
@@ -302,6 +317,7 @@ function InferenceForm() {
 			employee_count: Number(form.employee_count),
 			founding_year: Number(form.founding_year),
 			horizon: form.horizon,
+			min_population: minPopulation === "" ? undefined : Number(minPopulation),
 		});
 	}
 
@@ -387,6 +403,25 @@ function InferenceForm() {
 						))}
 					</div>
 				</Field>
+
+				{marketSize && (
+					<Field label="Minimum market size">
+						<select
+							className={inputClass}
+							value={minPopulation}
+							onChange={(e) => setForm((prev) => ({ ...prev, min_population: e.target.value }))}
+						>
+							{marketSize.options.map((option) => (
+								<option key={option} value={option}>
+									{option === 0 ? "Any size (rank every county)" : `${option.toLocaleString()}+ people`}
+								</option>
+							))}
+						</select>
+						<span className="text-xs text-slate-500 leading-relaxed">
+							Counties with fewer people are scored but left out of the ranking.
+						</span>
+					</Field>
+				)}
 
 				<button
 					type="submit"
@@ -693,7 +728,8 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 
 const BEST_SECTOR_COUNT = 5;
 
-const PROFILE_INPUTS: InferenceRequest = averageBusiness(VALID_SECTORS[0], "3y");
+// A county's own best sectors are worth showing whatever its size, so the profile ranks every county.
+const PROFILE_INPUTS: InferenceRequest = { ...averageBusiness(VALID_SECTORS[0], "3y"), min_population: 0 };
 
 /** The county's national rank in every sector. */
 function useSectorStandings(areaFips: string | null, inputs: InferenceRequest) {
@@ -857,19 +893,28 @@ function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: 
 
 	return (
 		<div className="flex flex-col gap-3 p-5">
-			<div className="flex items-center gap-5 rounded-md p-4 bg-white border border-slate-200 shadow-soft">
-				<ScoreRing score={result.score} />
-				<div className="flex flex-col gap-2 min-w-0">
-					<TierBadge tier={result.tier} />
-					<p className="text-slate-900">
-						<span className="text-3xl font-bold tabular text-orange-700">#{result.rank.toLocaleString()}</span>
-						<span className="text-slate-500 text-sm"> of {total.toLocaleString()}</span>
-					</p>
-					{total > 0 && (
-						<p className="text-xs text-slate-500">{formatTopShare(result.rank, total)} nationally</p>
-					)}
+			{result.status === "ok" ? (
+				<div className="flex items-center gap-5 rounded-md p-4 bg-white border border-slate-200 shadow-soft">
+					<ScoreRing score={result.score} />
+					<div className="flex flex-col gap-2 min-w-0">
+						<TierBadge tier={result.tier} />
+						<p className="text-slate-900">
+							<span className="text-3xl font-bold tabular text-orange-700">#{result.rank.toLocaleString()}</span>
+							<span className="text-slate-500 text-sm"> of {total.toLocaleString()}</span>
+						</p>
+						{total > 0 && (
+							<p className="text-xs text-slate-500">{formatTopShare(result.rank, total)} nationally</p>
+						)}
+					</div>
 				</div>
-			</div>
+			) : (
+				<div className="rounded-md p-4 bg-white border border-slate-200 shadow-soft">
+					<p className="text-lg font-bold text-slate-900">Not ranked</p>
+					<p className="text-xs text-slate-500 mt-0.5">
+						Compared against {total.toLocaleString()} ranked counties, this one is left out.
+					</p>
+				</div>
+			)}
 
 			{warning && (
 				<div className="rounded-md border border-amber-200 bg-amber-50 p-3.5 text-sm">
@@ -992,6 +1037,7 @@ function ResultsHeader() {
 								`${inferenceInputs.employee_count} staff`,
 								`est. ${inferenceInputs.founding_year}`,
 								inferenceInputs.horizon,
+								...(inferenceInputs.min_population !== undefined ? [formatMarketSize(inferenceInputs.min_population)] : []),
 							]
 					}
 				/>

@@ -81,23 +81,51 @@ Before, every constant (survival rates, age and size tables, tier cutoffs) was t
 - The Python API and the `terra-trends-score` command read the same bundle and constants.
 - A file of expected scores (`score_parity.json`) is checked by both the Python tests and a new frontend test. If someone changes one side and not the other, a test fails.
 
+## Minimum market size
+
+The first version of this work had a problem. Tiny counties with very low closure rates took the top spots: for retail over 3 years, #1 in the country was Kusilvak Census Area, Alaska, with 7,946 people and 27 retail establishments. The backtest says its low closure rate is real, but it is not somewhere we would tell a business to expand. A recommendation has to be a market a business could actually enter.
+
+So each search now has a **minimum market size**: the smallest county, by population, that gets ranked.
+
+- The default is **25,000 people**. The form offers Any size, 10,000+, 25,000+, 50,000+, 100,000+ and 250,000+.
+- Counties under the minimum are still scored, and you can still open them and see their numbers. They are marked "Not ranked", get no tier, and are listed after the ranked counties.
+- The 0-100 score and the tiers are computed from ranked counties only, so a tiny county cannot stretch the scale or push real markets down a tier.
+- The API takes the same setting as an optional `min_population` field, and the command line as `--min-population`. Leaving it out uses the default, and 0 ranks every county.
+
+What it does to the retail ranking (3-year horizon):
+
+| Minimum | Counties ranked | Top county |
+|---|---|---|
+| Any size | 3,108 | Kusilvak Census Area, AK (7,946 people) |
+| 10,000+ | 2,384 | Mercer, OH (42,648) |
+| 25,000+ (default) | 1,612 | Mercer, OH (42,648) |
+| 50,000+ | 1,010 | Darke, OH (51,462) |
+| 100,000+ | 628 | Cass, ND (200,945) |
+| 250,000+ | 290 | Erie, PA (267,750) |
+
+The 25,000 default is a judgment call, not a fitted number. It removes the counties that are clearly too small while keeping about half of all counties in the ranking. Population is a simple stand-in for market size; the number of establishments in the sector, or local spending, would be sharper measures and are possible follow-ups.
+
+The county profile's "best sectors" list ranks a county's own sectors against every county regardless of size, so small counties still get a useful profile.
+
 ## What changed on the website
 
 - **"Why this score" panel.** Under the sector outlook bar, a selected county now shows its survival number in three steps: national baseline, this county (with its closure rate against the national rate), and your business. It lists the data sources. This is a first answer to Felix's point that users cannot see where our numbers come from.
-- **Tier labels.** The #1 county in the country could be labelled "Cautious Expand" because tiers used fixed cutoffs. Tiers now follow rank: top 10% Strong Expand, next 20% Cautious Expand, next 40% Watch, the rest Avoid.
+- **Minimum market size.** A new choice in the form, described above. The results header shows the setting, and a county under it shows "Not ranked" with the reason.
+- **Tier labels.** The #1 county in the country could be labelled "Cautious Expand" because tiers used fixed cutoffs. Tiers now follow rank among the ranked counties: top 10% Strong Expand, next 20% Cautious Expand, next 40% Watch, the rest Avoid.
 - **Form validation.** A blank form was accepted as zeros. Blank and invalid fields are now rejected with a message.
 - **Smaller fixes.** The GDP chart labels every year, and the 5-year horizon says that years 4 and 5 repeat year 3.
 
 ## What to be careful about
 
-- **Rankings changed a lot.** Small rural counties with very low closure rates now rank near the top. For retail over 3 years, #1 is Kusilvak Census Area, AK (population 7,946, 27 retail establishments), ahead of Mercer, OH. The backtest supports those low closure rates, including for small counties, but a place that small is unlikely to be a useful recommendation. A minimum market size for the top tiers is worth discussing. See also the next point.
+- **Rankings changed a lot.** Mid-sized counties with low closure rates now lead: for retail over 3 years the top five are Mercer OH, Darke OH, Stark ND, Ohio WV and Harrison WV. I have not compared the new ranking with the old one county by county, so how far individual counties moved is not measured. It is worth a look before it goes live.
+- **The 25,000 default hides about half of all counties** from the ranking unless the user lowers it. They stay visible on the map and in search.
 - **All ages, not only newcomers.** BDS reports closures by county and sector for establishments of every age. A county where long-established shops rarely close is not guaranteed to be kind to a new arrival. BDS does not publish county × sector × age, so this cannot be fixed with this data alone.
 - **The "backwards" result is still Georgia-only.** I could not re-test the old formula nationally, because that needs historical national QCEW data we have not downloaded. The national comparison here is against the state's closure rate.
 - **5-year horizon.** There are too few 5-year outcomes after the validation years to calibrate it separately, so it reuses the 3-year setting.
 - **Age and size adjustments** are still the original hand-set tables and have not been tested against outcomes.
 - **The API response gained fields** (`base_survival`, `county_survival`, `closure_ratio`, `closure_rate`, `sector_closure_rate`, `establishments`). Existing fields are unchanged in name, but `survival_prob`, `score`, `rank` and `tier` take new values.
 - **`signals.bin` and `survival_probability`** (the five hand-set signals) are no longer used by the scorer. They are left in place so removing them can be its own decision.
-- **Tier cutoffs are my choice** (10% / 20% / 40% / 30%). They are one line to change.
+- **Tier cutoffs and the market-size default are my choices** (10% / 20% / 40% / 30%, and 25,000 people). Each is one line to change in `bundle_scoring.py`.
 
 ## How to check it
 
@@ -105,9 +133,10 @@ From `analysis/`:
 
 ```bash
 uv sync --locked
-uv run --locked python -m unittest discover -s tests   # 101 tests
+uv run --locked python -m unittest discover -s tests   # 105 tests
 uv run --locked terra-trends-backtest-closure          # reproduces the tables above (downloads BDS once, ~275 MB)
 uv run --locked terra-trends-score --sector "Retail trade"
+uv run --locked terra-trends-score --sector "Retail trade" --min-population 0   # rank every county
 ```
 
 From `frontend/`:
@@ -120,6 +149,7 @@ npm run dev     # open http://localhost:5173, run a ranking, click a county
 
 ## Next steps
 
+- **A sharper market-size measure.** Population is a stand-in. Establishments in the sector, or local income and spending, would say more about whether a market can support a new business.
 - **Newcomer survival.** Felix's metro-level newcomer test could be extended nationally to check whether the all-age record misleads for new businesses.
 - **Fit the age and size adjustments** to BDS, which does publish closures by establishment age.
 - **Run the frontend test in CI.** Only the Python half of the parity check runs there today.

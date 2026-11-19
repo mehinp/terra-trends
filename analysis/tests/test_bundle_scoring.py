@@ -69,7 +69,7 @@ def write_bundle(root: Path, compound: list[float], ratio: list[float]) -> Bundl
 
 
 class ScoringRuleTests(unittest.TestCase):
-    def score(self, compound, ratio, revenue=100_000):
+    def score(self, compound, ratio, revenue=100_000, min_population=0):
         with tempfile.TemporaryDirectory() as directory:
             bundle = write_bundle(Path(directory), compound, ratio)
             return score_bundle(
@@ -80,6 +80,7 @@ class ScoringRuleTests(unittest.TestCase):
                 horizon="3y",
                 bundle=bundle,
                 current_year=2026,
+                min_population=min_population,
             )
 
     def test_lower_closure_risk_ranks_higher_at_equal_growth(self):
@@ -115,6 +116,43 @@ class ScoringRuleTests(unittest.TestCase):
         self.assertEqual(rows[0]["projected_revenue"], 250_000.0)
         self.assertEqual(rows[0]["notes"], "pop_dampened")  # County 0: 10,000 people
         self.assertEqual(rows[1]["notes"], "")
+
+    def test_small_markets_are_scored_but_not_ranked(self):
+        # County 0 has 10,000 people and the best growth; the others have 50,000.
+        everyone = self.score([1.5, 1.2, 1.0], [1.0, 1.0, 1.0])
+        self.assertEqual(everyone[0]["county"], "County 0, GA")
+
+        rows = self.score([1.5, 1.2, 1.0], [1.0, 1.0, 1.0], min_population=25_000)
+        self.assertEqual([r["status"] for r in rows], ["ok", "ok", "excluded"])
+        self.assertEqual(rows[0]["county"], "County 1, GA")
+        # The scale is set by ranked counties only, so the excluded one cannot stretch it.
+        self.assertEqual([r["score"] for r in rows], [100.0, 0.0, 0])
+        self.assertEqual(rows[0]["tier"], "Strong Expand")
+        small = rows[-1]
+        self.assertEqual(small["county"], "County 0, GA")
+        self.assertEqual((small["tier"], small["notes"]), ("", "below_min_population"))
+        self.assertGreater(
+            small["survival_prob"], 0
+        )  # still scored, for its detail view
+
+    def test_small_markets_rank_ahead_of_areas_without_a_forecast(self):
+        rows = self.score([1.5, np.nan, 1.0], [1.0, 1.0, 1.0], min_population=25_000)
+        self.assertEqual([r["status"] for r in rows], ["ok", "excluded", "error"])
+
+    def test_default_minimum_comes_from_the_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = write_bundle(Path(directory), [1.5, 1.2], [1.0, 1.0])
+            rows = score_bundle(SECTOR, 1, 10, 2016, "3y", bundle, 2026)
+        default = bundle.scoring["market_size"]["default_min_population"]
+        self.assertGreater(default, 10_000)
+        self.assertEqual([r["status"] for r in rows], ["ok", "excluded"])
+
+    def test_nothing_ranked_and_negative_minimum(self):
+        rows = self.score([1.5, 1.2], [1.0, 1.0], min_population=10**9)
+        self.assertEqual({r["status"] for r in rows}, {"excluded"})
+        self.assertEqual({r["score"] for r in rows}, {0})
+        with self.assertRaises(ValueError):
+            self.score([1.5], [1.0], min_population=-1)
 
     def test_unknown_sector_is_rejected(self):
         with self.assertRaises(ValueError):

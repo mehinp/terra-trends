@@ -29,6 +29,11 @@ export type InferenceRequest = {
     employee_count: number;
     founding_year: number;
     horizon: "1y" | "3y" | "5y";
+    /**
+     * Smallest county ranked, in people. Smaller counties are scored but not
+     * ranked. Omitted: the bundle's default. 0: rank every county.
+     */
+    min_population?: number;
 };
 
 export type RankedCounty = {
@@ -65,6 +70,7 @@ export type RankedCounty = {
     sector_closure_rate: number | null;
     /** establishments of the sector in the county, latest Census BDS year */
     establishments: number | null;
+    /** "ok" = ranked; "excluded" = under the minimum market size; "error" = no forecast */
     status: string;
     notes: string;
 };

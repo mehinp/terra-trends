@@ -30,8 +30,10 @@ def score_all_counties(
     horizon: str = "3y",
     bundle: Bundle | None = None,
     current_year: int | None = None,
+    min_population: int | None = None,
 ) -> list[dict]:
-    """Ranked counties (best first); counties without a forecast come last."""
+    """Ranked counties (best first), then counties under the minimum market size, then
+    counties without a forecast. `min_population=None` uses the bundle's default."""
     return score_bundle(
         sector,
         current_revenue,
@@ -40,6 +42,7 @@ def score_all_counties(
         horizon,
         bundle or load_bundle(),
         current_year,
+        min_population,
     )
 
 
@@ -49,16 +52,25 @@ def predict(
     employee_count: int,
     founding_year: int,
     horizon: str = "3y",
+    min_population: int | None = None,
 ) -> list[dict]:
     """API entry point: every county ranked for the given business."""
     return score_all_counties(
-        sector, current_revenue, employee_count, founding_year, horizon
+        sector,
+        current_revenue,
+        employee_count,
+        founding_year,
+        horizon,
+        min_population=min_population,
     )
 
 
 def print_summary(rows: list[dict], sector: str, horizon: str, top_n: int = 10):
     ranked = [r for r in rows if r["status"] == "ok"]
+    excluded = sum(r["status"] == "excluded" for r in rows)
     print(f"\n{sector} — {horizon} horizon — {len(ranked):,} counties ranked")
+    if excluded:
+        print(f"  ({excluded:,} counties under the minimum market size are not ranked)")
     header = f"  {'Rank':<5} {'County':<32} {'Score':>6}  {'Survival':>8}  {'Growth':>7}  {'Tier':<16}  {'Pop':>10}"
 
     def show(r: dict) -> None:
@@ -83,9 +95,20 @@ def main():
     parser.add_argument("--employees", type=int, default=10)
     parser.add_argument("--founding-year", type=int, default=2015)
     parser.add_argument("--horizon", default="3y", choices=HORIZONS)
+    parser.add_argument(
+        "--min-population",
+        type=int,
+        default=None,
+        help="Smallest county ranked, in people (default: the bundle's setting; 0 = all)",
+    )
     args = parser.parse_args()
     rows = predict(
-        args.sector, args.revenue, args.employees, args.founding_year, args.horizon
+        args.sector,
+        args.revenue,
+        args.employees,
+        args.founding_year,
+        args.horizon,
+        args.min_population,
     )
     print_summary(rows, args.sector, args.horizon)
 

@@ -58,8 +58,22 @@ describe("ranking rules", () => {
         expect(ranked[0].tier).toBe(data.scoring.tiers[0].label);
     });
 
-    it("ranks scored areas by score and puts areas without a forecast last", () => {
+    it("orders ranked areas by score, then small markets, then areas without a forecast", () => {
         for (let i = 1; i < ok.length; i++) expect(ok[i].score).toBeLessThanOrEqual(ok[i - 1].score);
-        expect(ranked.slice(ok.length).every((r) => r.status === "error")).toBe(true);
+        const order = ["ok", "excluded", "error"];
+        const groups = ranked.map((r) => order.indexOf(r.status));
+        expect(groups).toEqual([...groups].sort((a, b) => a - b));
+    });
+
+    it("leaves counties under the minimum market size out of the ranking", () => {
+        const minimum = data.scoring.market_size.default_min_population;
+        const excluded = ranked.filter((r) => r.status === "excluded");
+        expect(excluded.length).toBeGreaterThan(0);
+        expect(ok.every((r) => r.population >= minimum)).toBe(true);
+        expect(excluded.every((r) => r.population < minimum && r.tier === "" && r.score === 0)).toBe(true);
+
+        const everyone = scoreAreas(data, { ...fixture.cases[0].request, min_population: 0 }, fixture.current_year);
+        expect(everyone.some((r) => r.status === "excluded")).toBe(false);
+        expect(everyone.filter((r) => r.status === "ok")).toHaveLength(ok.length + excluded.length);
     });
 });

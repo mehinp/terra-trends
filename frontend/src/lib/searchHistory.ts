@@ -15,7 +15,10 @@ export const MAX_HISTORY = 10;
 
 /** Two runs with identical inputs are the same search. */
 export function searchKey(inputs: InferenceRequest): string {
-    return [inputs.sector, inputs.revenue, inputs.employee_count, inputs.founding_year, inputs.horizon].join("|");
+    return [
+        inputs.sector, inputs.revenue, inputs.employee_count, inputs.founding_year, inputs.horizon,
+        inputs.min_population ?? "default",
+    ].join("|");
 }
 
 function isEntry(value: unknown): value is SearchHistoryEntry {

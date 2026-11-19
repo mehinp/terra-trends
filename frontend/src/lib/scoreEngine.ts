@@ -10,6 +10,10 @@
  *
  *   score = min-max(growth multiplier x survival probability), 0-100
  *
+ * Counties under the request's minimum market size (`min_population`, default
+ * from the bundle) are scored but not ranked: status "excluded", no tier, and
+ * they do not set the 0-100 scale.
+ *
  * Survival is the sector's national survival curve (BLS) bent by how often the
  * sector's establishments have actually closed in that county (Census BDS),
  * then shifted for the business's own age and size.
@@ -54,6 +58,8 @@ export function scoreAreas(
         throw new Error(`Unsupported sector or horizon: ${sector} / ${horizon}.`);
     }
     const spec = data.scoring.survival;
+    const minPopulation = request.min_population ?? data.scoring.market_size.default_min_population;
+    if (minPopulation < 0) throw new Error("min_population cannot be negative.");
     const businessAge = Math.max(0, currentYear - founding_year);
 
     const rates = spec.base_rates[sector] ?? spec.default_base_rates;
@@ -129,12 +135,13 @@ export function scoreAreas(
             closure_rate:       orNull(s(index, "closure_rate")),
             sector_closure_rate:orNull(s(index, "sector_closure_rate")),
             establishments:     orNull(s(index, "establishments")),
-            status:             "ok",
-            notes:              pop !== null && pop < data.scoring.pop_dampen_threshold ? "pop_dampened" : "",
+            status:             (pop ?? 0) >= minPopulation ? "ok" : "excluded",
+            notes:              (pop ?? 0) < minPopulation ? "below_min_population"
+                              : pop !== null && pop < data.scoring.pop_dampen_threshold ? "pop_dampened" : "",
         });
     });
 
-    // Normalise expected value -> score [0, 100] across all scored areas.
+    // Normalise expected value -> score [0, 100] across the ranked areas only.
     const ok = results.filter((r) => r.status === "ok");
     let evMax = -Infinity, evMin = Infinity;
     for (const r of ok) {
@@ -146,17 +153,19 @@ export function scoreAreas(
         r.score = round(((r.expected_val - evMin) / evRange) * 100, 2);
     }
 
-    // Best first; areas with no forecast last; ties keep bundle order.
-    const key = (r: Scored) => (r.status === "ok" ? -r.expected_val : Infinity);
-    results.sort((a, b) => key(a) - key(b) || a.index - b.index);
+    // Ranked areas best first, then areas under the minimum market size (best first),
+    // then areas with no forecast; ties keep bundle order.
+    const group = (r: Scored) => (r.status === "ok" ? 0 : r.status === "excluded" ? 1 : 2);
+    const value = (r: Scored) => (r.status === "error" ? 0 : r.expected_val);
+    results.sort((a, b) => group(a) - group(b) || value(b) - value(a) || a.index - b.index);
 
-    // Tier by rank share among scored areas, so the top-ranked area is never a middling tier.
+    // Tier by the share of ranked areas ahead, so rank 1 is always the top tier.
     const tiers = data.scoring.tiers;
     results.forEach((r, i) => {
         r.rank = i + 1;
         if (r.status !== "ok") return;
-        const share = (i + 1) / ok.length;
-        r.tier = (tiers.find((t) => share <= t.top_share) ?? tiers[tiers.length - 1]).label;
+        const ahead = i / ok.length;
+        r.tier = (tiers.find((t) => ahead < t.top_share) ?? tiers[tiers.length - 1]).label;
     });
 
     return results.map((scored) => {

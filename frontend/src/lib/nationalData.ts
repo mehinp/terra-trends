@@ -31,6 +31,8 @@ export type RangeTable = [number, number, number][];
 
 export type ScoringSpec = {
     pop_dampen_threshold: number;
+    /** Smallest county ranked by default, and the choices offered in the form (people). */
+    market_size: { default_min_population: number; options: number[] };
     /** Tier by rank share among scored areas, best first. */
     tiers: { top_share: number; label: string }[];
     survival: {

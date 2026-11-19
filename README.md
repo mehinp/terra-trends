@@ -87,8 +87,14 @@ Training uses CUDA when available, then Apple MPS, then CPU. Set
 ### Scoring and survival
 
 `score = growth multiplier x survival probability`, rescaled to 0-100 across all
-ranked counties, with a tier from the county's rank (top 10% Strong Expand, next
-20% Cautious Expand, next 40% Watch, rest Avoid).
+ranked counties, with a tier from the county's rank among them (top 10% Strong
+Expand, next 20% Cautious Expand, next 40% Watch, rest Avoid).
+
+Each search has a minimum market size: counties with fewer people than
+`min_population` are still scored but are not ranked, get no tier and do not set
+the 0-100 scale. The default is 25,000 people; the website offers a choice, the
+API takes an optional `min_population` field and `terra-trends-score` takes
+`--min-population` (0 ranks every county).
 
 - The rules and every constant live in `terra_trends/pipeline/bundle_scoring.py`
   and are written into `counties.json` under `scoring`.
