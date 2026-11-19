@@ -13,9 +13,17 @@ Felix's report showed that our survival number was the weak half. The formula wa
 Two things were still open after his report:
 
 1. His tests were Georgia-only, but Mannan's model now covers all 3,118 US county areas. Does the closure rate still work nationally, and how do we turn it into a survival probability?
-2. The fix was not in the product. The website still used the hand-set formula. Worse, the scoring code existed twice, once in Python and once in TypeScript, and the two had already drifted apart: the website scored the whole country while the Python API still scored Georgia only.
+2. The fix was not in the product. The website and the API still use the hand-set formula. The scoring rules also exist twice, once in Python and once in TypeScript. Mehin's nationwide pipeline change (PR #19) made the two give the same answers, but they are still two copies that have to be kept in sync by hand.
 
 This work answers both. It builds on Felix's BDS code and does not change the growth model.
+
+### How this fits with the latest main
+
+This branch was started before PRs #19 to #22 merged and has been merged up to them. Two things to know:
+
+- **PR #19 removed the BDS code** along with the other Georgia-scoped research code. This work needs the BDS loader, so it brings back a trimmed `data_prep/bds.py` (only the county x sector table, now for all states) and carries over the one ranking metric it uses from Felix's `survival_fit.py`. The rest of the removed research code stays removed.
+- **PR #19's score engine is kept as the entry point** (`score_engine.py`, `load_bundle`, `predict`, the CLI). The scoring arithmetic behind it now lives in `bundle_scoring.py`, and the hand-set `survival_probability` in `models/survival.py` is no longer called by the scorer.
+- The panel and form changes are fitted into the redesigned sidebar from PRs #20 to #22.
 
 ## The new survival score
 
@@ -70,24 +78,25 @@ Before, every constant (survival rates, age and size tables, tier cutoffs) was t
 - The rules and constants live in one Python file, `pipeline/bundle_scoring.py`.
 - They are written into the data bundle the website already loads (`counties.json`), next to a new file with the closure records (`survival.bin`).
 - The browser code holds no constants. It reads them from the bundle.
-- The Python API and the `terra-trends-score` command read the same bundle, so they are now national and give the same answers as the website.
+- The Python API and the `terra-trends-score` command read the same bundle and constants.
 - A file of expected scores (`score_parity.json`) is checked by both the Python tests and a new frontend test. If someone changes one side and not the other, a test fails.
 
 ## What changed on the website
 
-- **"Why this score" panel.** For a selected county it shows the chance of each growth outcome, and the survival number in three steps: national baseline, this county (with its closure rate against the national rate), and your business. It lists the data sources. This is a first answer to Felix's point that users cannot see where our numbers come from.
-- **Tier labels.** The #1 county in the country used to be labelled "Cautious Expand" because tiers used fixed cutoffs. Tiers now follow rank: top 10% Strong Expand, next 20% Cautious Expand, next 40% Watch, the rest Avoid.
-- **Form validation.** A blank form used to be accepted and produced "$0" projected revenue. Blank and invalid fields are now rejected with a message.
-- **Smaller fixes.** The GDP chart shows every year, the 5-year horizon says that years 4 and 5 repeat year 3, and the outdated "takes around 4 seconds" message is gone.
+- **"Why this score" panel.** Under the sector outlook bar, a selected county now shows its survival number in three steps: national baseline, this county (with its closure rate against the national rate), and your business. It lists the data sources. This is a first answer to Felix's point that users cannot see where our numbers come from.
+- **Tier labels.** The #1 county in the country could be labelled "Cautious Expand" because tiers used fixed cutoffs. Tiers now follow rank: top 10% Strong Expand, next 20% Cautious Expand, next 40% Watch, the rest Avoid.
+- **Form validation.** A blank form was accepted as zeros. Blank and invalid fields are now rejected with a message.
+- **Smaller fixes.** The GDP chart labels every year, and the 5-year horizon says that years 4 and 5 repeat year 3.
 
 ## What to be careful about
 
-- **Rankings changed a lot.** Small rural counties with very low closure rates now rank near the top (Mercer, OH is #1 for retail). The backtest supports those low rates, including for small counties, but see the next point.
+- **Rankings changed a lot.** Small rural counties with very low closure rates now rank near the top. For retail over 3 years, #1 is Kusilvak Census Area, AK (population 7,946, 27 retail establishments), ahead of Mercer, OH. The backtest supports those low closure rates, including for small counties, but a place that small is unlikely to be a useful recommendation. A minimum market size for the top tiers is worth discussing. See also the next point.
 - **All ages, not only newcomers.** BDS reports closures by county and sector for establishments of every age. A county where long-established shops rarely close is not guaranteed to be kind to a new arrival. BDS does not publish county × sector × age, so this cannot be fixed with this data alone.
 - **The "backwards" result is still Georgia-only.** I could not re-test the old formula nationally, because that needs historical national QCEW data we have not downloaded. The national comparison here is against the state's closure rate.
 - **5-year horizon.** There are too few 5-year outcomes after the validation years to calibrate it separately, so it reuses the 3-year setting.
 - **Age and size adjustments** are still the original hand-set tables and have not been tested against outcomes.
-- **The API response changed.** It returns about 3,100 national rows instead of 159 Georgia rows, with a few new fields.
+- **The API response gained fields** (`base_survival`, `county_survival`, `closure_ratio`, `closure_rate`, `sector_closure_rate`, `establishments`). Existing fields are unchanged in name, but `survival_prob`, `score`, `rank` and `tier` take new values.
+- **`signals.bin` and `survival_probability`** (the five hand-set signals) are no longer used by the scorer. They are left in place so removing them can be its own decision.
 - **Tier cutoffs are my choice** (10% / 20% / 40% / 30%). They are one line to change.
 
 ## How to check it
@@ -96,7 +105,7 @@ From `analysis/`:
 
 ```bash
 uv sync --locked
-uv run --locked python -m unittest discover -s tests   # 146 tests
+uv run --locked python -m unittest discover -s tests   # 101 tests
 uv run --locked terra-trends-backtest-closure          # reproduces the tables above (downloads BDS once, ~275 MB)
 uv run --locked terra-trends-score --sector "Retail trade"
 ```

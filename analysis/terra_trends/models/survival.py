@@ -1,44 +1,37 @@
-"""
-This model uses five independent signals, producing a ~0.25+ spread
-that meaningfully differentiates county survival environments.
+"""Probability that a new business survives 1, 3 or 5 years in a county.
 
-Signals (all applied as logit-space multipliers):
-  1. Business age            — unchanged from v1
-  2. Business size           — unchanged from v1
-  3. Sector employment trend — 3yr rolling avg emp growth for sector in county
-  4. Sector wage health      — county sector wage vs GA state sector median
-  5. Local income level      — county PCI vs GA state median (99% coverage)
-  6. Market saturation       — establishments per 10k pop vs state median
-  7. Employment volatility   — rolling std of emp growth (penalty only)
+A national base rate for the sector (BLS Business Employment Dynamics) is
+adjusted in logit space by the business's age and size and by five county x
+sector signals:
 
-Signals 3-7 come from QCEW data (qcew_long.csv). When QCEW data is
-suppressed for a county/sector pair (BLS privacy rules, ~30% of cases),
-those signals gracefully fall back to neutral (1.0x multiplier). The
-income signal (signal 5) is always available from merged_data_v2.csv.
+  emp_trend_3yr     3-year average employment growth of the sector in the county
+  wage_ratio        sector average wage vs the state median for the sector
+  pci_ratio         per-capita personal income vs the state median
+  saturation_ratio  establishments per 10k people vs the state median for the sector
+  emp_volatility    5-year standard deviation of the sector's employment growth
 
-Usage:
-  from terra_trends.models.survival import SurvivalModel
+The signals are computed for every county by terra-trends-build-bundle
+(pipeline/national_bundle.py) and stored in the bundle's signals.bin. A missing
+signal (QCEW suppresses ~30% of county-sector cells) is neutral (1.0x).
 
-  model = SurvivalModel('data/qcew_long.csv', 'data/merged_data_v2.csv')
-
-  p = model.compute(
-      sector='Accommodation and food services',
-      county='Forsyth, GA',
-      business_age_years=6,
-      employee_count=7,
-      horizon='3y',
-      forecast_year=2023,
-  )
+Note: the website and API no longer score with `survival_probability` below. Survival
+now comes from each county-sector's closure record (`closure_survival.py`), because this
+hand-set county adjustment ranked counties backwards against real closures. This module
+still provides the national base rates and the age and size tables.
 """
 
-from pathlib import Path
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
-import warnings
-from ..paths import MERGED_DATA_PATH, QCEW_DATA_PATH
 
-warnings.filterwarnings("ignore")
+SIGNAL_COLUMNS = [
+    "emp_trend_3yr",
+    "wage_ratio",
+    "pci_ratio",
+    "saturation_ratio",
+    "emp_volatility",
+]
 
 # -------------------------------------------------------------------
 # BLS BED National Survival Rates (unchanged from v1)
@@ -127,7 +120,7 @@ def _emp_trend_mult(emp_trend_3yr) -> float:
 
 def _wage_health_mult(wage_ratio) -> float:
     """
-    County sector avg wage / GA state sector median wage.
+    County sector avg wage / state sector median wage.
     Higher relative wages = healthier, more productive sector.
     Data range: p5=0.64, p50=1.00, p95=1.56
     Uses dampened power function to compress extremes.
@@ -140,10 +133,10 @@ def _wage_health_mult(wage_ratio) -> float:
 
 def _income_mult(pci_ratio) -> float:
     """
-    County per-capita personal income / GA state median PCI.
+    County per-capita personal income / state median PCI.
     Higher local income = more spending power = better survival environment.
     Data range: p5=0.79, p50=1.00, p95=1.43
-    99% coverage — always available from merged_data_v2.csv.
+    Available for every county (BEA income data).
     """
     if pd.isna(pci_ratio) or pci_ratio <= 0:
         return 1.0
@@ -153,7 +146,7 @@ def _income_mult(pci_ratio) -> float:
 
 def _saturation_mult(saturation_ratio) -> float:
     """
-    County establishments per 10k pop / GA state median for that sector/year.
+    County establishments per 10k pop / state median for that sector/year.
     Below median (underserved market) = slight boost.
     Above median (saturated) = slight penalty.
     Capped conservatively — saturation is a noisy signal.
@@ -177,210 +170,27 @@ def _volatility_mult(emp_volatility) -> float:
     return float(np.clip(1.0 - penalty, 0.85, 1.00))
 
 
-SIGNAL_COLUMNS = [
-    "emp_trend_3yr",
-    "wage_ratio",
-    "pci_ratio",
-    "saturation_ratio",
-    "emp_volatility",
-]
-
-
-def build_signal_table(qcew_path: str | Path, merged_path: str | Path) -> pd.DataFrame:
-    """
-    Precompute all QCEW-derived signals for every (County, Sector, Year).
-    Shared by the survival model and the offline fit against BDS outcomes.
-    """
-    long = pd.read_csv(qcew_path)
-    md = pd.read_csv(merged_path)
-
-    # Merge PCI from merged_data
-    pci_df = md[["GeoID", "Year", "Per_Capita_Personal_Income"]].drop_duplicates()
-    long = long.merge(pci_df, on=["GeoID", "Year"], how="left")
-
-    long = long.sort_values(["GeoID", "Sector", "Year"]).reset_index(drop=True)
-
-    # Signal 1: 3yr rolling avg employment growth
-    long["emp_trend_3yr"] = long.groupby(["GeoID", "Sector"])[
-        "employment_growth_rate"
-    ].transform(lambda x: x.rolling(3, min_periods=2).mean())
-
-    # Signal 2: wage ratio vs state sector median
-    state_med_wage = long.groupby(["Sector", "Year"])[
-        "avg_wage_per_employee"
-    ].transform("median")
-    long["wage_ratio"] = long["avg_wage_per_employee"] / state_med_wage
-
-    # Signal 3: PCI ratio vs state median
-    state_med_pci = md.groupby("Year")["Per_Capita_Personal_Income"].median()
-    long["pci_median"] = long["Year"].map(state_med_pci)
-    long["pci_ratio"] = long["Per_Capita_Personal_Income"] / long["pci_median"]
-
-    # Signal 4: saturation (establishments per 10k pop)
-    pop_df = md[["GeoID", "Year", "TOT_POP"]].drop_duplicates()
-    long = long.merge(pop_df, on=["GeoID", "Year"], how="left")
-    long["estabs_per_10k"] = long["avg_establishments"] / (long["TOT_POP"] / 10_000)
-    state_med_sat = long.groupby(["Sector", "Year"])["estabs_per_10k"].transform(
-        "median"
-    )
-    long["saturation_ratio"] = long["estabs_per_10k"] / state_med_sat
-
-    # Signal 5: employment volatility (5yr rolling std)
-    long["emp_volatility"] = long.groupby(["GeoID", "Sector"])[
-        "employment_growth_rate"
-    ].transform(lambda x: x.rolling(5, min_periods=3).std())
-
-    # Keep only the columns needed for lookup
-    keep = ["GeoID", "County", "Sector", "Year", *SIGNAL_COLUMNS]
-    return long[keep].copy()
-
-
-class SurvivalModel:
-    """
-    County- and sector-specific survival probability model.
-
-    Load once at startup, then call compute() for each county/sector.
-
-    Parameters
-    ----------
-    qcew_path   : path to qcew_long.csv (output of fetch_qcew.py)
-    merged_path : path to merged_data_v2.csv (for PCI data)
-    """
-
-    def __init__(self, qcew_path: str | Path, merged_path: str | Path):
-        self._signals = build_signal_table(qcew_path, merged_path)
-
-    def _get_signals(self, county: str, sector: str, forecast_year: int) -> dict:
-        """
-        Look up precomputed signals for a county/sector.
-        Uses the most recent available year up to forecast_year.
-        Falls back gracefully if data is missing.
-        """
-        df = self._signals
-        mask = (
-            (df["County"] == county)
-            & (df["Sector"] == sector)
-            & (df["Year"] <= forecast_year)
-        )
-        sub = df[mask].sort_values("Year")
-
-        if sub.empty:
-            # Sector not in QCEW (Agriculture, Mining, Durable/Nondurable Mfg)
-            # Fall back to county-level PCI signal only
-            pci_mask = (df["County"] == county) & (df["Year"] <= forecast_year)
-            pci_sub = df[pci_mask].sort_values("Year")
-            if not pci_sub.empty:
-                return {"pci_ratio": pci_sub["pci_ratio"].iloc[-1]}
-            return {}
-
-        row = sub.iloc[-1]
-        return {
-            "emp_trend_3yr": row["emp_trend_3yr"],
-            "wage_ratio": row["wage_ratio"],
-            "pci_ratio": row["pci_ratio"],
-            "saturation_ratio": row["saturation_ratio"],
-            "emp_volatility": row["emp_volatility"],
-        }
-
-    def compute(
-        self,
-        sector: str,
-        county: str,
-        business_age_years: float,
-        employee_count: int,
-        horizon: str,
-        forecast_year: int = 2023,
-    ) -> float:
-        """
-        Compute adjusted survival probability for a specific business in a county.
-
-        Parameters
-        ----------
-        sector             : business sector (must match SECTOR_COLS)
-        county             : county name (e.g. 'Forsyth, GA')
-        business_age_years : current age of the business in years
-        employee_count     : number of employees
-        horizon            : '1y', '3y', or '5y'
-        forecast_year      : year of forecast (default 2023)
-
-        Returns
-        -------
-        float in [0.01, 0.98]
-        """
-        # Base rate
-        rates = SURVIVAL_RATES.get(sector, DEFAULT_SURVIVAL)
-        base = rates.get(horizon, DEFAULT_SURVIVAL[horizon])
-
-        # Static business multipliers (age + size)
-        age_mult = _get_range_multiplier(business_age_years, AGE_MULTIPLIERS)
-        size_mult = _get_range_multiplier(employee_count, SIZE_MULTIPLIERS)
-
-        # QCEW-derived county+sector signals
-        signals = self._get_signals(county, sector, forecast_year)
-
-        emp_trend_m = _emp_trend_mult(signals.get("emp_trend_3yr"))
-        wage_m = _wage_health_mult(signals.get("wage_ratio"))
-        income_m = _income_mult(signals.get("pci_ratio"))
-        saturation_m = _saturation_mult(signals.get("saturation_ratio"))
-        volatility_m = _volatility_mult(signals.get("emp_volatility"))
-
-        # Combine in logit space — prevents any combination pushing above 1.0
-        logit_base = np.log(base / (1.0 - base))
-        logit_adj = (
-            np.log(age_mult)
-            + np.log(size_mult)
-            + np.log(emp_trend_m)
-            + np.log(wage_m)
-            + np.log(income_m)
-            + np.log(saturation_m)
-            + np.log(volatility_m)
-        )
-
-        adjusted = 1.0 / (1.0 + np.exp(-(logit_base + logit_adj)))
-        return float(np.clip(adjusted, 0.01, 0.98))
-
-
-# -------------------------------------------------------------------
-# Legacy function shim — keeps score_engine.py working unchanged
-# during the transition. Instantiate SurvivalModel instead for
-# production use (avoids reloading QCEW data on every call).
-# -------------------------------------------------------------------
-_default_model: SurvivalModel | None = None
-
-
-def init_survival_model(
-    qcew_path: str | Path = QCEW_DATA_PATH,
-    merged_path: str | Path = MERGED_DATA_PATH,
-):
-    """Call once at startup to load the QCEW data into memory."""
-    global _default_model
-    _default_model = SurvivalModel(qcew_path, merged_path)
-    return _default_model
-
-
-def compute_survival_probability(
+def survival_probability(
     sector: str,
-    county: str,
     business_age_years: float,
     employee_count: int,
     horizon: str,
-    forecast_year: int = 2023,
-    economic_adjustment: float | None = None,
+    signals: Mapping[str, float],
 ) -> float:
-    """
-    Compute survival probability. Requires init_survival_model() to have
-    been called first.
-    """
-    global _default_model
+    """Adjusted survival probability in [0.01, 0.98] for one county and sector."""
+    rates = SURVIVAL_RATES.get(sector, DEFAULT_SURVIVAL)
+    base = rates.get(horizon, DEFAULT_SURVIVAL[horizon])
 
-    if _default_model is None:
-        raise RuntimeError("Call init_survival_model() before computing survival")
-
-    return _default_model.compute(
-        sector=sector,
-        county=county,
-        business_age_years=business_age_years,
-        employee_count=employee_count,
-        horizon=horizon,
-        forecast_year=forecast_year,
-    )
+    multipliers = [
+        _get_range_multiplier(business_age_years, AGE_MULTIPLIERS),
+        _get_range_multiplier(employee_count, SIZE_MULTIPLIERS),
+        _emp_trend_mult(signals.get("emp_trend_3yr")),
+        _wage_health_mult(signals.get("wage_ratio")),
+        _income_mult(signals.get("pci_ratio")),
+        _saturation_mult(signals.get("saturation_ratio")),
+        _volatility_mult(signals.get("emp_volatility")),
+    ]
+    # Combine in logit space so no combination can push the probability past 1.
+    logit = np.log(base / (1.0 - base)) + sum(np.log(m) for m in multipliers)
+    adjusted = 1.0 / (1.0 + np.exp(-logit))
+    return float(np.clip(adjusted, 0.01, 0.98))

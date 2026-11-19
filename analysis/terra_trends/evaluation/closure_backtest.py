@@ -11,7 +11,7 @@ The product is national, so this repeats the test on every US county and settles
 Method, at each decision year D (data public at D: BDS through D - 2):
     score  each county-sector's relative closure risk from `closure_record(..., as_of=D)`
     truth  the share of its year-D establishments that closed over the next 1 and 3 years
-    metric rank correlation within each sector and year (`survival_fit.ranking_scores`)
+    metric rank correlation within each sector and year (`ranking_scores`)
 
 Settings are chosen on validation decision years and reported on later test years, which play no
 part in the choice. "Nondurable goods manufacturing" is dropped because it shares a NAICS code
@@ -21,13 +21,14 @@ with durable manufacturing and would be counted twice.
 import argparse
 import json
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 
 from ..data_prep.bds import download_bds_table, load_county_sector, sector_outcomes
 from ..models.closure_survival import PUBLICATION_LAG, closure_record
-from .survival_fit import MIN_ESTABS, ranking_scores
 
 VALIDATION_YEARS = (2012, 2013, 2014)
 TEST_YEARS = (2015, 2016, 2017, 2018, 2019, 2020)
@@ -37,6 +38,48 @@ PRIOR_STRENGTHS = (1.0, 10.0, 25.0, 50.0, 100.0, 200.0)
 HISTORY_WINDOWS: tuple[int | None, ...] = (None, 10, 5, 3)
 DUPLICATE_SECTORS = ("Nondurable goods manufacturing",)
 CALIBRATION_BINS = 20
+MIN_ESTABS = 10  # cells smaller than this are too noisy to rank on
+
+
+def ranking_scores(df: pd.DataFrame, score: np.ndarray) -> dict:
+    """How well `score` orders counties by actual closure rate within each sector and year.
+
+    spearman: mean rank correlation across sector-years (weighted by counties), with its standard
+    error across sector-years. riskiest_fifth / safest_fifth: pooled actual closure rate of the
+    counties each score puts in its top and bottom 20% within a sector-year.
+    (Carried over from Felix Li's survival_fit.py.)
+    """
+    d = df.assign(score=score, rate=df["k"] / df["n"])
+    d = d[(d["n"] >= MIN_ESTABS) & np.isfinite(d["score"])]
+    rhos, sizes, top_k, top_n, bot_k, bot_n = [], [], 0.0, 0.0, 0.0, 0.0
+    for _, g in d.groupby(["Sector", "Year"]):
+        if len(g) < 5 or g["score"].nunique() < 2:
+            continue
+        rho = float(cast(float, spearmanr(g["score"], g["rate"])[0]))
+        if np.isfinite(rho):
+            rhos.append(rho)
+            sizes.append(len(g))
+        q = g["score"].rank(pct=True, method="first")
+        top, bot = g[q > 0.8], g[q <= 0.2]
+        top_k += top["k"].sum()
+        top_n += top["n"].sum()
+        bot_k += bot["k"].sum()
+        bot_n += bot["n"].sum()
+    rhos_a, w = np.array(rhos), np.array(sizes, float)
+    mean = float((rhos_a * w).sum() / w.sum()) if len(rhos_a) else float("nan")
+    se = (
+        float(rhos_a.std(ddof=1) / np.sqrt(len(rhos_a)))
+        if len(rhos_a) > 1
+        else float("nan")
+    )
+    return {
+        "spearman": round(mean, 4),
+        "spearman_se": round(se, 4),
+        "sector_years": len(rhos_a),
+        "counties": int(w.sum()),
+        "riskiest_fifth_closure_rate": round(top_k / top_n, 4) if top_n else None,
+        "safest_fifth_closure_rate": round(bot_k / bot_n, 4) if bot_n else None,
+    }
 
 
 def outcomes(bds_dir: str | Path | None = None, state_fips: str | None = None):

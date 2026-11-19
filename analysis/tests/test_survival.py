@@ -1,28 +1,55 @@
-"""Survival initialization and path compatibility contracts."""
+"""Contracts of the retired hand-set survival formula (kept for comparison)."""
 
+import math
 import unittest
-from unittest.mock import patch
 
-import pandas as pd
+from terra_trends.models.survival import SIGNAL_COLUMNS, survival_probability
 
-from terra_trends.models import survival
-from terra_trends.paths import MERGED_DATA_PATH, QCEW_DATA_PATH
+NEUTRAL = {name: math.nan for name in SIGNAL_COLUMNS}
 
 
 class SurvivalTests(unittest.TestCase):
-    def test_scoring_requires_initialization(self):
-        with patch.object(survival, "_default_model", None):
-            with self.assertRaisesRegex(RuntimeError, "init_survival_model"):
-                survival.compute_survival_probability(
-                    "Retail trade", "Appling, GA", 10, 10, "3y"
-                )
-
-    def test_string_and_path_inputs_produce_identical_signals(self):
-        from_paths = survival.SurvivalModel(QCEW_DATA_PATH, MERGED_DATA_PATH)
-        from_strings = survival.SurvivalModel(
-            str(QCEW_DATA_PATH), str(MERGED_DATA_PATH)
+    def test_missing_signals_are_neutral(self):
+        self.assertEqual(
+            survival_probability("Retail trade", 10, 10, "3y", NEUTRAL),
+            survival_probability("Retail trade", 10, 10, "3y", {}),
         )
-        pd.testing.assert_frame_equal(from_paths._signals, from_strings._signals)
+
+    def test_healthier_county_signals_raise_survival(self):
+        strong = NEUTRAL | {
+            "emp_trend_3yr": 0.10,
+            "wage_ratio": 1.3,
+            "pci_ratio": 1.3,
+            "saturation_ratio": 0.6,
+            "emp_volatility": 0.05,
+        }
+        weak = NEUTRAL | {
+            "emp_trend_3yr": -0.10,
+            "wage_ratio": 0.7,
+            "pci_ratio": 0.8,
+            "saturation_ratio": 1.8,
+            "emp_volatility": 0.4,
+        }
+        base = survival_probability("Retail trade", 3, 8, "3y", NEUTRAL)
+        self.assertGreater(
+            survival_probability("Retail trade", 3, 8, "3y", strong), base
+        )
+        self.assertLess(survival_probability("Retail trade", 3, 8, "3y", weak), base)
+
+    def test_longer_horizons_are_less_likely_and_results_are_bounded(self):
+        by_horizon = [
+            survival_probability("Construction", 1, 5, h, NEUTRAL)
+            for h in ("1y", "3y", "5y")
+        ]
+        self.assertEqual(by_horizon, sorted(by_horizon, reverse=True))
+        for p in by_horizon:
+            self.assertGreaterEqual(p, 0.01)
+            self.assertLessEqual(p, 0.98)
+
+    def test_unknown_sector_uses_the_national_default(self):
+        self.assertAlmostEqual(
+            survival_probability("Not a sector", 0, 5, "1y", NEUTRAL), 0.81
+        )
 
 
 if __name__ == "__main__":

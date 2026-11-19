@@ -25,17 +25,15 @@ import numpy as np
 import pandas as pd
 import torch
 
-from ..data_prep.external_features import SECTOR_TO_NAICS
 from .forecasting import HORIZON_YEARS, _features_for, _load, summarize_forecasts
 from ..data_prep.national_data import (
-    NATIONAL_DIR,
+    SECTOR_TO_NAICS,
     _census_counties,
     component_map,
 )
 from ..data_prep.preprocessing import SECTOR_COLS
-from ..paths import ANALYSIS_DIR
+from ..paths import BUNDLE_DIR, MODEL_FILENAME, NATIONAL_DATA_PATH, NATIONAL_DIR
 
-BUNDLE_DIR = ANALYSIS_DIR / "data" / "bundle"
 FORECAST_FIELDS = [
     "compound_multiplier",
     "total_growth",
@@ -93,9 +91,7 @@ def _forecast_array(df: pd.DataFrame, checkpoint: Path, areas: pd.DataFrame):
     pop_by_index = np.array(
         [pop.get(c, np.nan) for c in sorted(county2idx, key=county2idx.__getitem__)]
     )
-    summary = summarize_forecasts(
-        probs, pop_by_index[ci], pkg["class_growth_rates"], regional_premium=0.0
-    )
+    summary = summarize_forecasts(probs, pop_by_index[ci], pkg["class_growth_rates"])
 
     counties_in_order = sorted(county2idx, key=county2idx.__getitem__)
     pivots = {
@@ -247,8 +243,8 @@ def member_fips(area: int, members: dict[int, list[int]]) -> list[str]:
 
 
 def build_bundle(
-    checkpoint: str | Path = "lstm_model_national.pt",
-    data_path: str | Path = NATIONAL_DIR / "merged_national.csv",
+    checkpoint: str | Path = MODEL_FILENAME,
+    data_path: str | Path = NATIONAL_DATA_PATH,
     out_dir: Path = BUNDLE_DIR,
     base_year: int = 2024,
 ) -> Path:
@@ -320,8 +316,8 @@ def build_bundle(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build the frontend data bundle")
-    parser.add_argument("--checkpoint", default="lstm_model_national.pt")
-    parser.add_argument("--data", default=NATIONAL_DIR / "merged_national.csv")
+    parser.add_argument("--checkpoint", default=MODEL_FILENAME)
+    parser.add_argument("--data", default=NATIONAL_DATA_PATH)
     parser.add_argument("--out", default=BUNDLE_DIR)
     parser.add_argument("--base-year", type=int, default=2024)
     args = parser.parse_args()

@@ -1,7 +1,12 @@
+"""Web API: rank every U.S. county for a business (uvicorn terra_trends.api:app)."""
+
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
-from .pipeline.score_engine import predict
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+from .pipeline.score_engine import predict
 
 app = FastAPI()
 
@@ -19,7 +24,7 @@ class PredictionRequest(BaseModel):
     revenue: float
     employee_count: int
     founding_year: int
-    horizon: str
+    horizon: Literal["1y", "3y", "5y"]
 
 
 @app.post("/analysis/predict")

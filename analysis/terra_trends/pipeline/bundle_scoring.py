@@ -33,7 +33,7 @@ from ..models.survival import (
     SIZE_MULTIPLIERS,
     SURVIVAL_RATES,
 )
-from ..paths import BUNDLE_DIR
+from ..paths import RUNTIME_BUNDLE_DIR
 
 POP_DAMPEN_THRESHOLD = 40_000
 # Tier by where an area ranks among all scored areas: (top share of areas, label).
@@ -103,7 +103,7 @@ def scoring_spec() -> dict:
 class Bundle:
     """The data bundle loaded into memory."""
 
-    def __init__(self, bundle_dir: str | Path = BUNDLE_DIR):
+    def __init__(self, bundle_dir: str | Path = RUNTIME_BUNDLE_DIR):
         root = Path(bundle_dir)
         self.meta = json.loads((root / "counties.json").read_text())
         if "scoring" not in self.meta or "survival_fields" not in self.meta:

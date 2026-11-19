@@ -31,28 +31,28 @@ async function fetchCompetitors(countyName: string, state: string | null, type?:
 
 function CompetitorCard({ competitor }: { competitor: Competitor }) {
     return (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-1">
-            <div className="flex flex-row justify-between items-start">
-                <div className="flex flex-col gap-1">
-                    <p className="text-xs text-slate-400 font-semibold tracking-wide">
-                        #{competitor.rank}
-                    </p>
-                    <p className="font-semibold text-base">{competitor.name}</p>
-                </div>
-                <div className="text-right flex flex-col gap-2">
-                    <div>
-                        <p className="text-xs text-slate-500">Bayesian Rating</p>
-                        <p className="text-lg font-bold text-slate-800">
-                            {competitor.bayesian_rating.toFixed(2)}
-                        </p>
-                    </div>
-                    <div>
-                        <p className="text-xs text-slate-500">Market Share</p>
-                        <p className="text-sm font-semibold text-slate-700">
-                            {(competitor.market_share_proxy * 100).toFixed(1)}%
-                        </p>
-                    </div>
-                </div>
+        <div className="flex items-center gap-3 rounded-md bg-white border border-slate-200 shadow-soft p-3.5">
+            <span className="w-7 text-right text-xs font-medium text-slate-400 tabular shrink-0">{competitor.rank}</span>
+            <p className="flex-1 min-w-0 text-sm font-semibold text-slate-800 truncate">{competitor.name}</p>
+            <div className="text-right shrink-0">
+                <p className="text-sm font-semibold text-slate-900 tabular">★ {competitor.bayesian_rating.toFixed(2)}</p>
+                <p className="text-[11px] text-slate-500 tabular">{(competitor.market_share_proxy * 100).toFixed(1)}% share</p>
+            </div>
+        </div>
+    );
+}
+
+function Notice({ children, tone = "muted" }: React.PropsWithChildren<{ tone?: "muted" | "error" }>) {
+    return (
+        <div className="p-5">
+            <div
+                className={`rounded-md border p-4 text-sm leading-relaxed ${
+                    tone === "error"
+                        ? "border-red-200 bg-red-50 text-red-700"
+                        : "border-slate-200 bg-slate-50 text-slate-600"
+                }`}
+            >
+                {children}
             </div>
         </div>
     );
@@ -96,43 +96,43 @@ export function BusinessesTab() {
     }, [county, businessType]);
 
     if (!county) {
-        return (
-            <div className="p-6 text-slate-600">
-                Click on a county to see ranked competitors.
-            </div>
-        );
+        return <Notice>No county selected.</Notice>;
     }
 
     if (isFetching) {
         return (
-            <div className="p-6 animate-pulse text-slate-600">
-                Loading competitor rankings...
+            <div className="p-5 flex flex-col gap-2">
+                {Array.from({ length: 6 }, (_, i) => (
+                    <div key={i} className="h-14 rounded-md bg-slate-100 animate-pulse" />
+                ))}
             </div>
         );
     }
 
     if (error) {
-        return <div className="p-6 text-red-600">{error}</div>;
-    }
-
-    if (competitors.length === 0) {
         return (
-            <div className="p-6 text-slate-600">
-                No competitor data available for {county.label}.
-            </div>
+            <Notice tone="error">
+                <p className="font-semibold">Competitor data unavailable</p>
+                <p className="text-xs mt-1">
+                    The competition service isn't reachable right now ({error}).
+                </p>
+            </Notice>
         );
     }
 
+    if (competitors.length === 0) {
+        return <Notice>No competitor data available for {county.label}.</Notice>;
+    }
+
     return (
-        <div className="flex flex-col gap-3 p-3 h-full overflow-scroll">
-            <div className="bg-slate-50 rounded-2xl p-3 text-sm text-slate-600 border border-slate-200">
-                Ranked competitors in <span className="font-semibold">{county.label}</span>
+        <div className="flex flex-col gap-2 p-5">
+            <div className="flex items-center gap-2 text-sm mb-1">
+                <span className="font-semibold text-slate-800">Top competitors</span>
+                <span className="h-3.5 border-l border-slate-300" />
+                <span className="text-slate-500 truncate">{county.label}</span>
             </div>
             {competitors.map((competitor) => (
-                <CompetitorCard
-                    key={`${competitor.name}-${competitor.rank}`}
-                    competitor={competitor}
-                />
+                <CompetitorCard key={`${competitor.name}-${competitor.rank}`} competitor={competitor} />
             ))}
         </div>
     );

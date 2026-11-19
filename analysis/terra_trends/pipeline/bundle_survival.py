@@ -82,9 +82,7 @@ def add_survival(
     root = Path(bundle_dir)
     meta = json.loads((root / "counties.json").read_text())
     download_bds_table(bds_dir)
-    sector_out = sector_outcomes(
-        load_county_sector(bds_dir, state_fips=None), horizons=(1,)
-    )
+    sector_out = sector_outcomes(load_county_sector(bds_dir), horizons=(1,))
     survival, years = survival_array(sector_out, meta["areas"], meta["sectors"])
 
     meta["survival_fields"] = SURVIVAL_FIELDS
