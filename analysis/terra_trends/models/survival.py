@@ -12,8 +12,12 @@ sector signals:
 
 The signals are computed for every county by terra-trends-build-bundle
 (pipeline/national_bundle.py) and stored in the bundle's signals.bin. A missing
-signal (QCEW suppresses ~30% of county-sector cells) is neutral (1.0x). The
-website's scoreEngine.ts mirrors this module exactly.
+signal (QCEW suppresses ~30% of county-sector cells) is neutral (1.0x).
+
+Note: the website and API no longer score with `survival_probability` below. Survival
+now comes from each county-sector's closure record (`closure_survival.py`), because this
+hand-set county adjustment ranked counties backwards against real closures. This module
+still provides the national base rates and the age and size tables.
 """
 
 from collections.abc import Mapping

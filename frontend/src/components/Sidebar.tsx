@@ -10,6 +10,7 @@ import { BusinessesTab } from "@/components/BusinessesTab";
 import { STATE_NAMES } from "@/lib/nationalData";
 import { formatRelativeTime } from "@/lib/searchHistory";
 import { averageBusiness, sectorStandings, type SectorStanding } from "@/lib/sectorStrengths";
+import { WhyPanel } from "@/components/WhyPanel";
 import { scoreColor, tierStyle } from "@/lib/colors";
 
 function statusMessage(status: string, notes: string): { label: string; detail: string } | null {
@@ -20,10 +21,16 @@ function statusMessage(status: string, notes: string): { label: string; detail: 
 			detail: "Population under 40,000. Revenue potential and sector data may be limited compared to larger markets.",
 		};
 	}
+	if (status === "excluded") {
+		return {
+			label: "Below your minimum market size",
+			detail: "This county has fewer people than the minimum set for this search, so it is not ranked. Start a new search with a lower minimum to include it.",
+		};
+	}
 	if (status === "error") {
 		return {
 			label: "Insufficient data",
-			detail: "No sector forecast data is available for this county. Scores are estimated from county-level signals only.",
+			detail: "No sector forecast is available for this county, so it is not ranked.",
 		};
 	}
 	return { label: `Status: ${status}`, detail: notes };
@@ -55,19 +62,20 @@ function validateInferenceForm(form: {
 		errors.horizon = "Please select a valid forecast horizon.";
 	}
 
-	const revenue = Number(form.revenue);
-	if (!Number.isInteger(revenue)) {
-		errors.revenue = "Revenue must be an integer.";
+	const currentYear = new Date().getFullYear();
+	const wholeNumber = (text: string) => text.trim() !== "" && Number.isInteger(Number(text));
+
+	if (!wholeNumber(form.revenue) || Number(form.revenue) <= 0) {
+		errors.revenue = "Enter annual revenue as a whole number above 0.";
 	}
 
-	const employeeCount = Number(form.employee_count);
-	if (!Number.isInteger(employeeCount)) {
-		errors.employee_count = "Employee count must be an integer.";
+	if (!wholeNumber(form.employee_count) || Number(form.employee_count) < 1) {
+		errors.employee_count = "Enter at least 1 employee.";
 	}
 
 	const foundingYear = Number(form.founding_year);
-	if (!Number.isInteger(foundingYear)) {
-		errors.founding_year = "Founding year must be an integer.";
+	if (!wholeNumber(form.founding_year) || foundingYear < 1800 || foundingYear > currentYear) {
+		errors.founding_year = `Enter a year between 1800 and ${currentYear}.`;
 	}
 
 	return errors;
@@ -94,6 +102,12 @@ function formatCurrency(value: number): string {
 function formatTopShare(rank: number, total: number): string {
 	const pct = (rank / total) * 100;
 	return pct < 1 ? `Top ${Math.max(0.1, Math.ceil(pct * 10) / 10).toFixed(1)}%` : `Top ${Math.ceil(pct)}%`;
+}
+
+function formatMarketSize(minPopulation: number): string {
+	if (minPopulation <= 0) return "Any size";
+	const short = minPopulation >= 1_000_000 ? `${minPopulation / 1_000_000}M` : `${minPopulation / 1000}k`;
+	return `${short}+ people`;
 }
 
 function formatPopulation(value: number): string {
@@ -247,6 +261,7 @@ function SearchHistory() {
 									`${entry.inputs.employee_count} staff`,
 									`est. ${entry.inputs.founding_year}`,
 									entry.inputs.horizon,
+									...(entry.inputs.min_population !== undefined ? [formatMarketSize(entry.inputs.min_population)] : []),
 								]}
 							/>
 							{entry.top && (
@@ -280,7 +295,9 @@ function SearchHistory() {
 function InferenceForm() {
 	const { runInference, isRunningInference, inferenceError } = useMapState();
 
-	const { formDraft: form, setFormDraft: setForm } = useMapState();
+	const { formDraft: form, setFormDraft: setForm, nationalData } = useMapState();
+	const marketSize = nationalData?.scoring.market_size;
+	const minPopulation = form.min_population !== "" ? form.min_population : String(marketSize?.default_min_population ?? "");
 
 	const [errors, setErrors] = useState<FormErrors>({});
 
@@ -300,6 +317,7 @@ function InferenceForm() {
 			employee_count: Number(form.employee_count),
 			founding_year: Number(form.founding_year),
 			horizon: form.horizon,
+			min_population: minPopulation === "" ? undefined : Number(minPopulation),
 		});
 	}
 
@@ -385,6 +403,25 @@ function InferenceForm() {
 						))}
 					</div>
 				</Field>
+
+				{marketSize && (
+					<Field label="Minimum market size">
+						<select
+							className={inputClass}
+							value={minPopulation}
+							onChange={(e) => setForm((prev) => ({ ...prev, min_population: e.target.value }))}
+						>
+							{marketSize.options.map((option) => (
+								<option key={option} value={option}>
+									{option === 0 ? "Any size (rank every county)" : `${option.toLocaleString()}+ people`}
+								</option>
+							))}
+						</select>
+						<span className="text-xs text-slate-500 leading-relaxed">
+							Counties with fewer people are scored but left out of the ranking.
+						</span>
+					</Field>
+				)}
 
 				<button
 					type="submit"
@@ -660,7 +697,14 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 			<ResponsiveContainer width="100%" aspect={1.9}>
 				<LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
 					<CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-					<XAxis dataKey="year" tick={{ fontSize: 11, fill: "#64748b" }} axisLine={false} tickLine={false} />
+					<XAxis
+						dataKey="year"
+						interval={0}
+						tickFormatter={(year: string) => `'${year.slice(2)}`}
+						tick={{ fontSize: 11, fill: "#64748b" }}
+						axisLine={false}
+						tickLine={false}
+					/>
 					<YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={(v) => `${v}%`} axisLine={false} tickLine={false} />
 					<Tooltip
 						formatter={(v: number) => [`${v}%`, "GDP change"]}
@@ -684,7 +728,8 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 
 const BEST_SECTOR_COUNT = 5;
 
-const PROFILE_INPUTS: InferenceRequest = averageBusiness(VALID_SECTORS[0], "3y");
+// A county's own best sectors are worth showing whatever its size, so the profile ranks every county.
+const PROFILE_INPUTS: InferenceRequest = { ...averageBusiness(VALID_SECTORS[0], "3y"), min_population: 0 };
 
 /** The county's national rank in every sector. */
 function useSectorStandings(areaFips: string | null, inputs: InferenceRequest) {
@@ -848,19 +893,28 @@ function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: 
 
 	return (
 		<div className="flex flex-col gap-3 p-5">
-			<div className="flex items-center gap-5 rounded-md p-4 bg-white border border-slate-200 shadow-soft">
-				<ScoreRing score={result.score} />
-				<div className="flex flex-col gap-2 min-w-0">
-					<TierBadge tier={result.tier} />
-					<p className="text-slate-900">
-						<span className="text-3xl font-bold tabular text-orange-700">#{result.rank.toLocaleString()}</span>
-						<span className="text-slate-500 text-sm"> of {total.toLocaleString()}</span>
-					</p>
-					{total > 0 && (
-						<p className="text-xs text-slate-500">{formatTopShare(result.rank, total)} nationally</p>
-					)}
+			{result.status === "ok" ? (
+				<div className="flex items-center gap-5 rounded-md p-4 bg-white border border-slate-200 shadow-soft">
+					<ScoreRing score={result.score} />
+					<div className="flex flex-col gap-2 min-w-0">
+						<TierBadge tier={result.tier} />
+						<p className="text-slate-900">
+							<span className="text-3xl font-bold tabular text-orange-700">#{result.rank.toLocaleString()}</span>
+							<span className="text-slate-500 text-sm"> of {total.toLocaleString()}</span>
+						</p>
+						{total > 0 && (
+							<p className="text-xs text-slate-500">{formatTopShare(result.rank, total)} nationally</p>
+						)}
+					</div>
 				</div>
-			</div>
+			) : (
+				<div className="rounded-md p-4 bg-white border border-slate-200 shadow-soft">
+					<p className="text-lg font-bold text-slate-900">Not ranked</p>
+					<p className="text-xs text-slate-500 mt-0.5">
+						Compared against {total.toLocaleString()} ranked counties, this one is left out.
+					</p>
+				</div>
+			)}
 
 			{warning && (
 				<div className="rounded-md border border-amber-200 bg-amber-50 p-3.5 text-sm">
@@ -887,6 +941,7 @@ function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: 
 			</div>
 
 			<OutlookBar result={result} />
+			<WhyPanel result={result} />
 			{areaFips && <GdpChart areaFips={areaFips} />}
 		</div>
 	);
@@ -982,6 +1037,7 @@ function ResultsHeader() {
 								`${inferenceInputs.employee_count} staff`,
 								`est. ${inferenceInputs.founding_year}`,
 								inferenceInputs.horizon,
+								...(inferenceInputs.min_population !== undefined ? [formatMarketSize(inferenceInputs.min_population)] : []),
 							]
 					}
 				/>

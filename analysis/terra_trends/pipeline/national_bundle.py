@@ -6,7 +6,10 @@ it needs is precomputed here and written to analysis/data/bundle:
   counties.json   areas (BEA geography with member Census counties), sector and
                   horizon names, field names, and recent GDP growth per area
   forecasts.bin   float32 [area][sector][horizon][field]  (LSTM forecasts)
-  signals.bin     float32 [area][sector][signal]          (survival-model inputs)
+  signals.bin     float32 [area][sector][signal]          (inputs of the retired hand-set
+                  survival formula; no longer read by the scorer)
+  survival.bin    float32 [area][sector][field]           (closure record, written by
+                  bundle_survival.py together with the scoring constants)
   counties-10m.json  county boundaries (TopoJSON) copied from the download
 
 NaN marks a missing value. Binary files are little-endian float32; their shape
@@ -304,6 +307,10 @@ def build_bundle(
         f"{blank:,} blank forecasts ({blank / forecasts[:, :, 0, 0].size:.1%}); "
         f"signals present for {np.isfinite(signals[:, :, 1]).mean():.0%} of series"
     )
+    # Closure records, scoring constants and the parity fixture (needs the BDS table).
+    from .bundle_survival import add_survival
+
+    add_survival(out_dir)
     return out_dir
 
 

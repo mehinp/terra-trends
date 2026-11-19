@@ -82,7 +82,7 @@ const BUNDLE_DIR = path.resolve(__dirname, "../analysis/data/bundle");
 const ANALYSIS_DATA_FILES: [string, string, string][] = [
     [path.join(BUNDLE_DIR, "counties.json"),     "counties.json",     "application/json; charset=utf-8"],
     [path.join(BUNDLE_DIR, "forecasts.bin"),     "forecasts.bin",     "application/octet-stream"],
-    [path.join(BUNDLE_DIR, "signals.bin"),       "signals.bin",       "application/octet-stream"],
+    [path.join(BUNDLE_DIR, "survival.bin"),      "survival.bin",      "application/octet-stream"],
     [path.join(BUNDLE_DIR, "counties-10m.json"), "counties-10m.json", "application/json; charset=utf-8"],
 ];
 

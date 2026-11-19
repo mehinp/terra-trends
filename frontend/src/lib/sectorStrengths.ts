@@ -28,8 +28,8 @@ export function averageBusiness(sector: string, horizon: InferenceRequest["horiz
 
 const cache = new Map<string, Promise<StandingsByArea>>();
 
-function inputsKey({ revenue, employee_count, founding_year, horizon }: InferenceRequest): string {
-    return [revenue, employee_count, founding_year, horizon].join("|");
+function inputsKey({ revenue, employee_count, founding_year, horizon, min_population }: InferenceRequest): string {
+    return [revenue, employee_count, founding_year, horizon, min_population ?? "default"].join("|");
 }
 
 /**

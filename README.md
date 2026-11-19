@@ -19,8 +19,8 @@ Open http://localhost:5173. No key? Use `VITE_DEBUG_DEMO_DATA=true npm run dev` 
 
 The map covers every US county (3,118 areas). Rankings are national; the State
 control zooms to a state and filters the ranked list. Scoring runs in the
-browser from a precomputed bundle in `analysis/data/bundle/` (forecasts, survival
-signals, county list, boundaries), which `vite` serves under `/data/`. Rebuild it
+browser from a precomputed bundle in `analysis/data/bundle/` (forecasts, closure
+records, scoring constants, county list, boundaries), which `vite` serves under `/data/`. Rebuild it
 after retraining; see "Data and model pipeline" below.
 
 ## Analysis
@@ -84,6 +84,58 @@ preprocessing, training, or artifact writes.
 Training uses CUDA when available, then Apple MPS, then CPU. Set
 `TERRA_DEVICE=cpu` (or `cuda`/`mps`) to override the automatic choice.
 
+### Scoring and survival
+
+`score = growth multiplier x survival probability`, rescaled to 0-100 across all
+ranked counties, with a tier from the county's rank among them (top 10% Strong
+Expand, next 20% Cautious Expand, next 40% Watch, rest Avoid).
+
+Each search has a minimum market size: counties with fewer people than
+`min_population` are still scored but are not ranked, get no tier and do not set
+the 0-100 scale. The default is 25,000 people; the website offers a choice, the
+API takes an optional `min_population` field and `terra-trends-score` takes
+`--min-population` (0 ranks every county).
+
+- The rules and every constant live in `terra_trends/pipeline/bundle_scoring.py`
+  and are written into `counties.json` under `scoring`.
+- The website (`frontend/src/lib/scoreEngine.ts`), the API and
+  `terra-trends-score` all read the bundle. The browser holds no constants.
+- `analysis/data/bundle/score_parity.json` holds expected scores for fixed
+  requests. The Python tests check it is current and `npm test` (in `frontend/`)
+  checks the browser reproduces it, so the two cannot drift apart unnoticed.
+
+Survival comes from each county-sector's own closure record in Census Business
+Dynamics Statistics (BDS), following Felix Li's backtests: the sector's national
+survival curve (BLS) is bent by how often the sector's establishments closed in
+that county compared with the sector nationally, then shifted for the business's
+age and size (`terra_trends/models/closure_survival.py`). It replaces the
+hand-set county adjustment in `models/survival.py`, which ranked counties
+backwards against real closures.
+
+```bash
+# Refresh closure records and scoring constants in the bundle (downloads the
+# BDS county x sector table once, ~275 MB, no key; no retraining needed).
+# terra-trends-build-bundle runs this as its last step.
+uv run --locked terra-trends-bundle-survival
+# Re-run the national backtest that chose the settings
+uv run --locked terra-trends-backtest-closure
+```
+
+National backtest, decision years 2015-2020 (settings chosen on 2012-2014), rank
+agreement between predicted risk and actual closures within each sector and year:
+
+| Closures over | Closure record | State rate only |
+|---|---|---|
+| 1 year | +0.33 | +0.18 |
+| 3 years | +0.51 | +0.32 |
+
+Over 3 years the fifth of counties rated riskiest lost 32% of establishments and
+the safest fifth 24%. Limits: BDS counts closures of establishments of every
+age, not only newcomers; government is not covered and uses the national curve;
+the 5-year horizon reuses the 3-year calibration; the age and size adjustments
+are still hand-set and untested. Full write-up:
+`analysis/docs/closure-survival-report.md`.
+
 ### Package and commands
 
 Python code lives in the installed `terra_trends` package. `uv sync --locked`
@@ -100,7 +152,7 @@ analysis/
     evaluation/               Rolling labels and the leak-free backtest
   scripts/                    download_national_data.py
   tests/                      Regression tests
-  data/bundle/                Forecasts and survival signals for every county
+  data/bundle/                Forecasts, closure records and scoring constants for every county
   docs/                       Research notes
 ```
 

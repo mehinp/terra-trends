@@ -22,6 +22,8 @@ dependencies = [
 terra-trends-build-data = "terra_trends.data_prep.national_data:main"
 terra-trends-train = "terra_trends.pipeline.training:main"
 terra-trends-build-bundle = "terra_trends.pipeline.national_bundle:main"
+terra-trends-bundle-survival = "terra_trends.pipeline.bundle_survival:main"
+terra-trends-backtest-closure = "terra_trends.evaluation.closure_backtest:main"
 terra-trends-score = "terra_trends.pipeline.score_engine:main"
 terra-trends-search = "terra_trends.data_prep.places:main"
 
@@ -36,6 +38,7 @@ packages = ["terra_trends"]
 "data/bundle/counties.json" = "terra_trends/data/bundle/counties.json"
 "data/bundle/forecasts.bin" = "terra_trends/data/bundle/forecasts.bin"
 "data/bundle/signals.bin" = "terra_trends/data/bundle/signals.bin"
+"data/bundle/survival.bin" = "terra_trends/data/bundle/survival.bin"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -46,6 +49,7 @@ include = [
     "/data/bundle/counties.json",
     "/data/bundle/forecasts.bin",
     "/data/bundle/signals.bin",
+    "/data/bundle/survival.bin",
 ]
 
 [tool.ruff]

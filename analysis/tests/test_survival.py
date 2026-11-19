@@ -1,4 +1,4 @@
-"""Survival probability contracts (the website's scoreEngine.ts mirrors these)."""
+"""Contracts of the retired hand-set survival formula (kept for comparison)."""
 
 import math
 import unittest

@@ -14,6 +14,8 @@ class InstalledPackageTests(unittest.TestCase):
             "terra-trends-build-data",
             "terra-trends-train",
             "terra-trends-build-bundle",
+            "terra-trends-bundle-survival",
+            "terra-trends-backtest-closure",
             "terra-trends-score",
             "terra-trends-search",
         )
@@ -56,6 +58,14 @@ assert [row['rank'] for row in rows] == list(range(1, len(rows) + 1))
 ok = [row for row in rows if row['status'] == 'ok']
 assert ok[0]['score'] == 100.0 and ok[-1]['score'] == 0.0
 assert rows.index(ok[-1]) == len(ok) - 1  # unranked counties come last
+everyone = client.post('/analysis/predict', json={
+    'sector': 'Retail trade', 'revenue': 500000, 'employee_count': 10,
+    'founding_year': 2015, 'horizon': '3y', 'min_population': 0,
+}).json()
+assert not any(row['status'] == 'excluded' for row in everyone)
+small = [row for row in rows if row['status'] == 'excluded']
+assert small and len(ok) + len(small) == sum(r['status'] == 'ok' for r in everyone)
+assert max(row['population'] for row in small) < min(row['population'] for row in ok)
 bad = client.post('/analysis/predict', json={
     'sector': 'Not a sector', 'revenue': 1, 'employee_count': 1,
     'founding_year': 2015, 'horizon': '3y',
