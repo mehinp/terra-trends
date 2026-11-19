@@ -7,7 +7,9 @@ import type { Topology, GeometryCollection } from "topojson-specification";
 
 import * as L from "leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Sidebar from "./components/Sidebar";
+import Sidebar, { MobileSheet } from "./components/Sidebar";
+import { useIsMobile } from "./hooks/use-mobile";
+import { getMapInsets } from "./lib/mapInsets";
 import { MapProvider, useMapState } from "./Map";
 import { countyFromArea, type MapCounty } from "./lib/mapCounty";
 import { STATE_NAMES } from "./lib/nationalData";
@@ -79,7 +81,7 @@ function StateFilter() {
                 aria-label="State"
                 value={focusState ?? ""}
                 onChange={(e) => setFocusState(e.target.value || null)}
-                className="appearance-none h-10 pl-3.5 pr-9 rounded-md bg-slate-100 hover:bg-slate-200/70 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-700/30 cursor-pointer transition-colors"
+                className="appearance-none h-10 pl-3.5 pr-9 max-md:w-[118px] max-md:pl-3 max-md:pr-8 truncate rounded-md bg-slate-100 hover:bg-slate-200/70 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-700/30 cursor-pointer transition-colors"
             >
                 <option value="">All states</option>
                 {states.map((s) => (
@@ -164,8 +166,8 @@ function CountySearch() {
 
 function TopBar() {
     return (
-        <div className="absolute top-4 left-4 right-4 z-1000 flex justify-center pointer-events-none">
-            <div className="pointer-events-auto w-full max-w-xl flex items-center gap-2 p-2 rounded-md bg-white shadow-float ring-1 ring-slate-200/70">
+        <div className="absolute top-3 left-3 right-3 md:top-4 md:left-4 md:right-4 z-1002 md:z-1000 flex justify-center pointer-events-none">
+            <div className="pointer-events-auto w-full max-w-xl flex items-center gap-1.5 md:gap-2 p-1.5 md:p-2 rounded-md bg-white shadow-float ring-1 ring-slate-200/70">
                 <CountySearch />
                 <StateFilter />
             </div>
@@ -177,27 +179,31 @@ function Legend() {
     const { rankedCounties, businessType, inferenceInputs } = useMapState();
     const active = rankedCounties.length > 0;
     return (
-        <div className="absolute bottom-6 left-4 z-1000 w-72 p-4 rounded-md bg-white shadow-float ring-1 ring-slate-200/70">
-            <div className="flex items-baseline justify-between">
+        <div
+            className={`absolute z-998 top-[68px] left-3 w-48 p-2.5 md:z-1000 md:top-auto md:bottom-6 md:left-4 md:w-72 md:p-4 rounded-md bg-white shadow-float ring-1 ring-slate-200/70 ${
+                active ? "" : "max-md:hidden"
+            }`}
+        >
+            <div className="flex items-baseline justify-between max-md:hidden">
                 <p className="text-sm font-semibold text-slate-800">Expansion score</p>
                 {inferenceInputs && (
                     <p className="text-[11px] font-medium text-slate-400">{inferenceInputs.horizon} horizon</p>
                 )}
             </div>
             {active && businessType && (
-                <p className="text-sm font-medium text-slate-800 truncate mt-0.5" title={businessType}>{businessType}</p>
+                <p className="text-xs md:text-sm font-medium text-slate-800 truncate md:mt-0.5" title={businessType}>{businessType}</p>
             )}
-            <div className={`flex h-2.5 mt-3 overflow-hidden transition-opacity ${active ? "" : "opacity-40"}`}>
+            <div className={`flex h-2 md:h-2.5 mt-2 md:mt-3 overflow-hidden transition-opacity ${active ? "" : "opacity-40"}`}>
                 {SCALE_STEPS.map((color) => (
                     <div key={color} className="flex-1" style={{ background: color }} />
                 ))}
             </div>
-            <div className="flex justify-between mt-1.5 text-[11px] font-medium text-slate-500 tabular">
+            <div className="flex justify-between mt-1 md:mt-1.5 text-[10px] md:text-[11px] font-medium text-slate-500 tabular">
                 <span>0</span>
                 <span>50</span>
                 <span>100</span>
             </div>
-            <div className="flex justify-between text-[11px] text-slate-400">
+            <div className="hidden md:flex justify-between text-[11px] text-slate-400">
                 <span>Weaker</span>
                 <span>Stronger</span>
             </div>
@@ -250,12 +256,17 @@ function MapCamera({ shapes }: { shapes: CountyFeature[] }) {
 
     const firstRun = useRef(true);
     useEffect(() => {
+        const { top, bottom } = getMapInsets();
+        const overlaid = top > 0 || bottom > 0;
+        const padding = overlaid
+            ? { paddingTopLeft: L.point(12, top + 8), paddingBottomRight: L.point(12, bottom + 8) }
+            : { paddingTopLeft: L.point(40, 90), paddingBottomRight: L.point(40, 40) };
         if (firstRun.current) {
             firstRun.current = false;
-            map.fitBounds(homeBounds, { padding: [40, 40] });
+            map.fitBounds(homeBounds, overlaid ? padding : { padding: [40, 40] });
             return;
         }
-        map.flyToBounds(homeBounds, { paddingTopLeft: [40, 90], paddingBottomRight: [40, 40], duration: 0.9 });
+        map.flyToBounds(homeBounds, { ...padding, duration: 0.9 });
     }, [homeBounds, viewReset, map]);
 
     useEffect(() => {
@@ -264,9 +275,16 @@ function MapCamera({ shapes }: { shapes: CountyFeature[] }) {
         if (features.length === 0) return;
         const bounds = L.geoJSON(features as unknown as GeoJsonObject).getBounds();
         // Frame the county with its neighbours: one level wider than a tight fit, capped at regional scale.
-        const fitZoom = map.getBoundsZoom(bounds, false, L.point(160, 200));
+        const { top, bottom } = getMapInsets();
+        const overlaid = top > 0 || bottom > 0;
+        const fitZoom = map.getBoundsZoom(bounds, false, overlaid ? L.point(48, top + bottom + 48) : L.point(160, 200));
         const zoom = Math.max(4, Math.min(fitZoom - 1, 7));
-        map.flyTo(bounds.getCenter(), zoom, { duration: 1.2 });
+        // Centre the county in the visible strip between overlays, not the whole map.
+        const shift = (bottom - top) / 2;
+        const center = shift
+            ? map.unproject(map.project(bounds.getCenter(), zoom).add([0, shift]), zoom)
+            : bounds.getCenter();
+        map.flyTo(center, zoom, { duration: 1.2 });
     }, [zoomRequest, shapesByFips, map]);
 
     return null;
@@ -438,10 +456,11 @@ function MapScreen() {
     );
     const { shapes, error } = useCountyShapes(validStates);
     const failure = nationalDataError ?? error;
+    const isMobile = useIsMobile();
 
     return (
-        <div className="flex flex-row w-screen h-screen">
-            <Sidebar />
+        <div className="flex flex-row w-screen h-dvh">
+            {!isMobile && <Sidebar />}
             <div className="flex-1 min-w-0 relative">
                 <MapContainer
                     bounds={US_BOUNDS}
@@ -450,7 +469,7 @@ function MapScreen() {
                     zoomControl={false}
                     zoomSnap={1}
                     preferCanvas
-                    style={{ height: "100vh", width: "100%" }}
+                    style={{ height: "100%", width: "100%" }}
                 >
                     <TileLayer
                         url={`${ESRI_TILES}/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`}
@@ -464,7 +483,7 @@ function MapScreen() {
                             opacity={0.9}
                         />
                     </Pane>
-                    <ZoomControl position="bottomright" />
+                    {!isMobile && <ZoomControl position="bottomright" />}
                     <InvalidateOnResize />
                     {shapes && (
                         <>
@@ -475,6 +494,7 @@ function MapScreen() {
                 </MapContainer>
                 <TopBar />
                 <Legend />
+                {isMobile && <MobileSheet />}
                 {!shapes && !failure && (
                     <MapOverlay>
                         <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-teal-700 animate-spin" />
