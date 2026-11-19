@@ -125,19 +125,14 @@ function CountySearch() {
                 <input
                     type="text"
                     value={searchTerm}
-                    disabled={!hasRankings}
                     onFocus={() => setShowDropdown(true)}
                     onBlur={() => window.setTimeout(() => setShowDropdown(false), 150)}
                     onChange={(e) => { setSearchTerm(e.target.value); setShowDropdown(true); }}
-                    placeholder={
-                        !hasRankings
-                            ? "Run model to search"
-                            : focusState ? `Search ${STATE_NAMES[focusState]} counties` : "Search counties"
-                    }
+                    placeholder={focusState ? `Search ${STATE_NAMES[focusState]} counties` : "Search counties"}
                     className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
                 />
             </div>
-            {showDropdown && hasRankings && results.length > 0 && (
+            {showDropdown && results.length > 0 && (
                 <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-md shadow-float ring-1 ring-slate-200 max-h-80 overflow-y-auto z-10 p-1.5 fade-up">
                     {results.map((area) => {
                         const ranked = rankedCountyMap[area.fips];
