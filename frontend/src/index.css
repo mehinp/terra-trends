@@ -40,7 +40,7 @@ body {
 
 .leaflet-control-zoom {
   border: none !important;
-  border-radius: 4px !important;
+  border-radius: var(--radius-md) !important;
   overflow: hidden;
   box-shadow: var(--shadow-float) !important;
 }
@@ -56,7 +56,7 @@ body {
 
 .leaflet-control-attribution {
   background: rgba(255, 255, 255, 0.8) !important;
-  border-radius: 8px 0 0 0;
+  border-radius: var(--radius-md) 0 0 0;
   font-size: 10px !important;
   color: #64748b !important;
 }
@@ -66,7 +66,7 @@ body {
   background: #fff !important;
   color: #0f172a !important;
   border: 1px solid #e2e8f0 !important;
-  border-radius: 4px !important;
+  border-radius: var(--radius-md) !important;
   padding: 8px 10px !important;
   box-shadow: var(--shadow-float) !important;
   font-family: var(--font-sans);
@@ -74,7 +74,7 @@ body {
 .tt-tooltip::before { display: none !important; }
 .tt-name { font-weight: 600; font-size: 13px; }
 .tt-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; color: #64748b; }
-.tt-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(15,23,42,0.12); }
+.tt-swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: inset 0 0 0 1px rgba(15,23,42,0.12); }
 .tt-div { width: 1px; height: 10px; background: #cbd5e1; }
 .tt-score { color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
 
