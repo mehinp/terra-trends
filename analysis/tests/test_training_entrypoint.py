@@ -11,7 +11,7 @@ from unittest.mock import patch
 import torch
 
 from terra_trends.pipeline import training
-from test_preprocessing import training_fixture
+from test_preprocessing import FIXTURE_NEIGHBORS, training_fixture
 
 
 class TrainingEntrypointTests(unittest.TestCase):
@@ -104,7 +104,7 @@ assert list(pathlib.Path.cwd().iterdir()) == []
                 contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaisesRegex(RuntimeError, "no finite validation loss"),
             ):
-                training.train(path, output, epochs=1)
+                training.train(path, output, epochs=1, neighbors=FIXTURE_NEIGHBORS)
             self.assertFalse(output.exists())
 
 
