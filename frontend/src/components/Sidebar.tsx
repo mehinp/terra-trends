@@ -5,6 +5,7 @@ import type { InferenceRequest, RankedCounty } from "@/types/businesses";
 import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BusinessesTab } from "@/components/BusinessesTab";
+import { WhyPanel } from "@/components/WhyPanel";
 import { STATE_NAMES } from "@/lib/nationalData";
 
 function statusMessage(status: string, notes: string): { label: string; detail: string } | null {
@@ -18,7 +19,7 @@ function statusMessage(status: string, notes: string): { label: string; detail: 
 	if (status === "error") {
 		return {
 			label: "Insufficient data",
-			detail: "No sector forecast data is available for this county. Scores are estimated from county-level signals only.",
+			detail: "No sector forecast is available for this county, so it is not ranked.",
 		};
 	}
 	return { label: `Status: ${status}`, detail: notes };
@@ -51,19 +52,20 @@ function validateInferenceForm(form: {
 		errors.horizon = "Please select a valid forecast horizon.";
 	}
 
-	const revenue = Number(form.revenue);
-	if (!Number.isInteger(revenue)) {
-		errors.revenue = "Revenue must be an integer.";
+	const currentYear = new Date().getFullYear();
+	const wholeNumber = (text: string) => text.trim() !== "" && Number.isInteger(Number(text));
+
+	if (!wholeNumber(form.revenue) || Number(form.revenue) <= 0) {
+		errors.revenue = "Enter annual revenue as a whole number above 0.";
 	}
 
-	const employeeCount = Number(form.employee_count);
-	if (!Number.isInteger(employeeCount)) {
-		errors.employee_count = "Employee count must be an integer.";
+	if (!wholeNumber(form.employee_count) || Number(form.employee_count) < 1) {
+		errors.employee_count = "Enter at least 1 employee.";
 	}
 
 	const foundingYear = Number(form.founding_year);
-	if (!Number.isInteger(foundingYear)) {
-		errors.founding_year = "Founding year must be an integer.";
+	if (!wholeNumber(form.founding_year) || foundingYear < 1800 || foundingYear > currentYear) {
+		errors.founding_year = `Enter a year between 1800 and ${currentYear}.`;
 	}
 
 	return errors;
@@ -171,9 +173,9 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 		<ResponsiveContainer width="100%" aspect={1.618}>
 			<LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
 			<CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-			<XAxis dataKey="year" tick={{ fontSize: 11 }} />
+			<XAxis dataKey="year" tick={{ fontSize: 11 }} interval={0} tickFormatter={(y: string) => `'${y.slice(2)}`} />
 			<YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
-			<Tooltip formatter={(v: number) => [`${v}%`, "GDP Change"]} />
+			<Tooltip formatter={(v: number) => [`${v}%`, "GDP Change"]} labelFormatter={(y) => String(y)} />
 			{hasNegative && <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="3 3" />}
 			<Line
 				type="monotone"
@@ -356,7 +358,7 @@ function InferenceForm() {
 
 		{isRunningInference && (
 			<div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-slate-700">
-			Running the inference pipeline. This usually takes around 4 seconds.
+			Scoring every US county for your business.
 				</div>
 		)}
 
@@ -606,6 +608,7 @@ export default function Sidebar(): React.JSX.Element {
 								</div>
 							) : null;
 						})()}
+						<WhyPanel result={selectedCountyResult} />
 						{county.areaFips && <GdpChart areaFips={county.areaFips} />}
 					</div>
 				) : (

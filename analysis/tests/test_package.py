@@ -32,24 +32,24 @@ class InstalledPackageTests(unittest.TestCase):
                     self.assertIn("--help", result.stdout)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
-    def test_api_uses_default_csvs_from_an_unrelated_directory(self):
+    def test_api_scores_every_area_from_an_unrelated_directory(self):
         code = """
-import contextlib, io
 from fastapi.testclient import TestClient
 from terra_trends.api import app
-from terra_trends.paths import MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH
-for path in (MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH):
-    assert path.is_absolute() and path.is_file(), path
-with contextlib.redirect_stdout(io.StringIO()):
-    response = TestClient(app).post('/analysis/predict', json={
-        'sector': 'Retail trade', 'revenue': 500000, 'employee_count': 10,
-        'founding_year': 2015, 'horizon': '3y',
-    })
+client = TestClient(app)
+body = {'sector': 'Retail trade', 'revenue': 500000, 'employee_count': 10,
+        'founding_year': 2015, 'horizon': '3y'}
+response = client.post('/analysis/predict', json=body)
 assert response.status_code == 200, response.text
 rows = response.json()
-assert len(rows) == 159
-assert len({row['county'] for row in rows}) == 159
-assert all(row['status'] == 'ok' for row in rows)
+assert len(rows) > 3000
+assert len({row['fips'] for row in rows}) == len(rows)
+assert len({row['state'] for row in rows}) == 51
+ok = [row for row in rows if row['status'] == 'ok']
+assert len(ok) > 0.95 * len(rows)
+assert [row['rank'] for row in rows] == list(range(1, len(rows) + 1))
+assert all(0 < row['survival_prob'] < 1 for row in ok)
+assert client.post('/analysis/predict', json=body | {'sector': 'Nope'}).status_code == 422
 """
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(

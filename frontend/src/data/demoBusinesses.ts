@@ -56,7 +56,12 @@ export function getDemoBusinesses(_countyName: string, _businessType: string): B
     return [...DEMO_BUSINESSES];
 }
 
-export const DEMO_RANKED_COUNTIES: RankedCounty[] = [
+type DemoCounty = Omit<
+    RankedCounty,
+    "base_survival" | "county_survival" | "closure_ratio" | "closure_rate" | "sector_closure_rate" | "establishments"
+>;
+
+const DEMO_COUNTY_ROWS: DemoCounty[] = [
     { rank: 1, id: 1, fips: "13121", state: "GA", county: "Fulton, GA", population: 1066710, score: 92.4, tier: "Tier 1", survival_prob: 0.87, revenue_score: 91.2, projected_revenue: 520000, sector_growth_pct: 5.8, annual_growth_rate: 4.1, economic_adjustment: 1.05, p_shrinking: 0.05, p_flat: 0.1, p_moderate: 0.3, p_strong: 0.55, status: "ok", notes: "" },
     { rank: 2, id: 2, fips: "13135", state: "GA", county: "Gwinnett, GA", population: 957062, score: 88.1, tier: "Tier 1", survival_prob: 0.84, revenue_score: 87.5, projected_revenue: 480000, sector_growth_pct: 5.2, annual_growth_rate: 3.8, economic_adjustment: 1.02, p_shrinking: 0.06, p_flat: 0.12, p_moderate: 0.32, p_strong: 0.5, status: "ok", notes: "" },
     { rank: 3, id: 3, fips: "13067", state: "GA", county: "Cobb, GA", population: 766149, score: 85.3, tier: "Tier 1", survival_prob: 0.82, revenue_score: 84.0, projected_revenue: 450000, sector_growth_pct: 4.9, annual_growth_rate: 3.5, economic_adjustment: 1.01, p_shrinking: 0.07, p_flat: 0.13, p_moderate: 0.33, p_strong: 0.47, status: "ok", notes: "" },
@@ -68,3 +73,14 @@ export const DEMO_RANKED_COUNTIES: RankedCounty[] = [
     { rank: 9, id: 9, fips: "13215", state: "GA", county: "Muscogee, GA", population: 195769, score: 67.5, tier: "Tier 3", survival_prob: 0.64, revenue_score: 66.8, projected_revenue: 285000, sector_growth_pct: 2.8, annual_growth_rate: 1.9, economic_adjustment: 0.93, p_shrinking: 0.14, p_flat: 0.22, p_moderate: 0.4, p_strong: 0.24, status: "ok", notes: "" },
     { rank: 10, id: 10, fips: "13021", state: "GA", county: "Bibb, GA", population: 153159, score: 63.2, tier: "Tier 3", survival_prob: 0.60, revenue_score: 62.5, projected_revenue: 255000, sector_growth_pct: 2.4, annual_growth_rate: 1.6, economic_adjustment: 0.91, p_shrinking: 0.16, p_flat: 0.24, p_moderate: 0.41, p_strong: 0.19, status: "ok", notes: "" },
 ];
+
+/** Demo rows carry no closure record, so the explanation panel shows the national curve. */
+export const DEMO_RANKED_COUNTIES: RankedCounty[] = DEMO_COUNTY_ROWS.map((row) => ({
+    ...row,
+    base_survival: row.survival_prob,
+    county_survival: row.survival_prob,
+    closure_ratio: null,
+    closure_rate: null,
+    sector_closure_rate: null,
+    establishments: null,
+}));

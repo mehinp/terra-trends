@@ -20,3 +20,5 @@ QCEW_DATA_PATH = _data_path("qcew_long.csv", "data/qcew_long.csv")
 STATIC_FORECASTS_PATH = _data_path(
     "static_forecasts.csv", "train_inference_scripts/static_forecasts.csv"
 )
+# Frontend data bundle (forecasts, survival record, scoring constants). Checkout only.
+BUNDLE_DIR = ANALYSIS_DIR / "data" / "bundle"

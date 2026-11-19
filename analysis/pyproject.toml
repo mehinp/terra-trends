@@ -29,6 +29,8 @@ terra-trends-backtest-sector-survival = "terra_trends.evaluation.sector_survival
 terra-trends-backtest-newcomer-metro = "terra_trends.evaluation.newcomer_metro_backtest:main"
 terra-trends-experiment = "terra_trends.evaluation.experiments:main"
 terra-trends-build-bundle = "terra_trends.pipeline.national_bundle:main"
+terra-trends-bundle-survival = "terra_trends.pipeline.bundle_survival:main"
+terra-trends-backtest-closure = "terra_trends.evaluation.closure_backtest:main"
 
 [build-system]
 requires = ["hatchling==1.32.4"]

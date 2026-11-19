@@ -19,9 +19,12 @@ Open http://localhost:5173. No key? Use `VITE_DEBUG_DEMO_DATA=true npm run dev` 
 
 The map covers every US county (3,118 areas). Rankings are national; the State
 control zooms to a state and filters the ranked list. Scoring runs in the
-browser from a precomputed bundle in `analysis/data/bundle/` (forecasts, survival
-signals, county list, boundaries), which `vite` serves under `/data/`. Rebuild it
-after retraining; see "National model" below.
+browser from a precomputed bundle in `analysis/data/bundle/` (forecasts, closure
+records, scoring constants, county list, boundaries), which `vite` serves under
+`/data/`. Rebuild it after retraining; see "National model" below.
+
+Run the frontend tests with `npm test`. They check that the browser scores match
+the Python scorer (see "Scoring and survival").
 
 ## Analysis
 
@@ -37,6 +40,7 @@ uv run --locked uvicorn terra_trends.api:app --port 8000
 ```
 
 The last command starts a local API at http://localhost:8000 (`POST /analysis/predict`).
+It ranks every US county area from the same bundle and rules as the website.
 
 The activation step makes plain `python` commands use `.venv` in the current
 terminal session. You can also use `uv run --locked python` to run analysis
@@ -76,8 +80,8 @@ analysis/
     paths.py                  Locations of the packaged data files
     data_prep/                Loading and preparing data (BEA panel, preprocessing, geography, place search)
     models/                   Model code (LSTM, survival model, Kalman filter)
-    pipeline/                 Training, forecasting and scoring commands
-    evaluation/               Rolling labels and the leak-free backtest
+    pipeline/                 Training, forecasting, bundle and scoring commands
+    evaluation/               Rolling labels, the leak-free backtest and survival backtests
   tests/                     Regression tests
   data/                      Source datasets
   train_inference_scripts/   Existing static_forecasts.csv artifact
@@ -87,6 +91,8 @@ From `analysis/`, the following commands are available:
 
 ```bash
 uv run --locked terra-trends-score --sector "Retail trade"
+uv run --locked terra-trends-bundle-survival --help
+uv run --locked terra-trends-backtest-closure --help
 uv run --locked terra-trends-train --help
 uv run --locked terra-trends-generate-forecasts --help
 uv run --locked terra-trends-search --help
@@ -136,9 +142,53 @@ uv run --locked terra-trends-build-bundle
 ```
 
 County unemployment and education are not available nationwide, so the national
-model uses three macro inputs instead of the five used for Georgia. The
-Georgia-only API (`terra_trends.api`) and `static_forecasts.csv` still use the
-Georgia model.
+model uses three macro inputs instead of the five used for Georgia.
+`static_forecasts.csv` is the older Georgia-only forecast file; nothing scores
+from it any more.
+
+### Scoring and survival
+
+There is one scoring path. `score = growth multiplier x survival probability`,
+rescaled to 0-100 across all ranked areas, and a tier from the area's rank (top
+10% Strong Expand, next 20% Cautious Expand, next 40% Watch, rest Avoid).
+
+- The rules and every constant live in `terra_trends/pipeline/bundle_scoring.py`.
+  They are written into `counties.json` under `scoring`.
+- The website (`frontend/src/lib/scoreEngine.ts`), the API and
+  `terra-trends-score` all read the bundle. The browser holds no constants.
+- `analysis/data/bundle/score_parity.json` holds expected scores for fixed
+  requests. The Python tests check it is current and `npm test` checks the
+  browser reproduces it, so the two cannot drift apart unnoticed.
+
+Survival comes from each county-sector's own closure record in Census Business
+Dynamics Statistics (BDS), following Felix Li's backtests: the sector's national
+survival curve (BLS) is bent by how often the sector's establishments closed in
+that county compared with the sector nationally, then shifted for the business's
+age and size (`terra_trends/models/closure_survival.py`). It replaces the
+hand-set formula in `models/survival.py`, which ranked counties backwards and is
+kept only as a contender in the older Georgia backtests.
+
+```bash
+# Refresh closure records and scoring constants in the bundle (downloads the
+# BDS county x sector table once, ~275 MB, no key; no retraining needed)
+uv run --locked terra-trends-bundle-survival
+# Re-run the national backtest that chose the settings
+uv run --locked terra-trends-backtest-closure
+```
+
+National backtest, decision years 2015-2020 (settings chosen on 2012-2014), rank
+agreement between predicted risk and actual closures within each sector and year:
+
+| Closures over | Closure record | State rate only |
+|---|---|---|
+| 1 year | +0.33 | +0.18 |
+| 3 years | +0.51 | +0.32 |
+
+Over 3 years the fifth of counties rated riskiest lost 32% of establishments and
+the safest fifth 24%. Limits: BDS counts closures of establishments of every
+age, not only newcomers; government is not covered and uses the national curve;
+the 5-year horizon reuses the 3-year calibration; the age and size adjustments
+are still hand-set and untested.
 
 ### Python formatting and linting
 

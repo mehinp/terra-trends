@@ -100,11 +100,14 @@ def download_bds_table(
 
 
 def load_county_sector(
-    path: str | Path | None = None, state_fips: str = "13", first_year: int = 2002
+    path: str | Path | None = None,
+    state_fips: str | None = "13",
+    first_year: int = 2002,
 ) -> pd.DataFrame:
-    """County x NAICS-sector rows for one state: GeoID, Year, naics, estabs, estabs_exit.
+    """County x NAICS-sector rows: GeoID, Year, naics, estabs, estabs_exit.
 
-    The state's "unknown county" code (999) is dropped. Suppressed values are NaN.
+    One state by default; `state_fips=None` loads every state. Each state's "unknown county"
+    code (999) is dropped. Suppressed values are NaN.
     """
     source = Path(path) if path and Path(path).is_file() else bds_file(path)
     df = pd.read_csv(
@@ -112,7 +115,9 @@ def load_county_sector(
         dtype=str,
         usecols=["year", "st", "cty", "sector", "estabs", "estabs_exit"],
     )
-    df = df[(df["st"] == state_fips) & (df["cty"] != "999")]
+    df = df[df["cty"] != "999"]
+    if state_fips is not None:
+        df = df[df["st"] == state_fips]
     df = df[df["year"].astype(int) >= first_year]
     return pd.DataFrame(
         {
