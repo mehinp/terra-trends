@@ -138,7 +138,7 @@ function CountySearch() {
                 />
             </div>
             {showDropdown && hasRankings && results.length > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-lg shadow-float ring-1 ring-slate-200 max-h-80 overflow-y-auto z-10 p-1.5 fade-up">
+                <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-md shadow-float ring-1 ring-slate-200 max-h-80 overflow-y-auto z-10 p-1.5 fade-up">
                     {results.map((area) => {
                         const ranked = rankedCountyMap[area.fips];
                         const ok = ranked?.status === "ok";
@@ -170,7 +170,7 @@ function CountySearch() {
 function TopBar() {
     return (
         <div className="absolute top-4 left-4 right-4 z-1000 flex justify-center pointer-events-none">
-            <div className="pointer-events-auto w-full max-w-xl flex items-center gap-2 p-2 rounded-lg bg-white shadow-float ring-1 ring-slate-200/70">
+            <div className="pointer-events-auto w-full max-w-xl flex items-center gap-2 p-2 rounded-md bg-white shadow-float ring-1 ring-slate-200/70">
                 <CountySearch />
                 <StateFilter />
             </div>
@@ -182,7 +182,7 @@ function Legend() {
     const { rankedCounties, businessType, inferenceInputs } = useMapState();
     const active = rankedCounties.length > 0;
     return (
-        <div className="absolute bottom-6 left-4 z-1000 w-72 p-4 rounded-lg bg-white shadow-float ring-1 ring-slate-200/70">
+        <div className="absolute bottom-6 left-4 z-1000 w-72 p-4 rounded-md bg-white shadow-float ring-1 ring-slate-200/70">
             <div className="flex items-baseline justify-between">
                 <p className="text-sm font-semibold text-slate-800">Expansion score</p>
                 {inferenceInputs && (
@@ -192,7 +192,7 @@ function Legend() {
             {active && businessType && (
                 <p className="text-sm font-medium text-slate-800 truncate mt-0.5" title={businessType}>{businessType}</p>
             )}
-            <div className={`flex h-2.5 mt-3 overflow-hidden ring-1 ring-slate-200 transition-opacity ${active ? "" : "opacity-40"}`}>
+            <div className={`flex h-2.5 mt-3 overflow-hidden transition-opacity ${active ? "" : "opacity-40"}`}>
                 {SCALE_STEPS.map((color) => (
                     <div key={color} className="flex-1" style={{ background: color }} />
                 ))}
@@ -425,7 +425,7 @@ function MapOverlay({ children, tone = "default" }: React.PropsWithChildren<{ to
     return (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-1000">
             <div
-                className={`pointer-events-auto flex items-center gap-3 rounded-lg bg-white shadow-float ring-1 ring-slate-200/70 px-5 py-4 text-sm font-medium max-w-sm ${
+                className={`pointer-events-auto flex items-center gap-3 rounded-md bg-white shadow-float ring-1 ring-slate-200/70 px-5 py-4 text-sm font-medium max-w-sm ${
                     tone === "error" ? "text-red-700" : "text-slate-600"
                 }`}
             >

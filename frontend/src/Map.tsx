@@ -4,6 +4,7 @@ import { fetchCountyRankings } from "./services/inferenceApi";
 import { loadNationalData, type NationalData } from "./lib/nationalData";
 import { countyFromArea, type MapCounty } from "./lib/mapCounty";
 import type { BusinessPlace, InferenceRequest, RankedCounty } from "./types/businesses";
+import { addToHistory, loadSearchHistory, saveSearchHistory, type SearchHistoryEntry } from "./lib/searchHistory";
 
 export type { MapCounty };
 
@@ -45,6 +46,10 @@ const MapContext = createContext<{
     runInference: (payload: InferenceRequest) => Promise<void>;
     clearInferenceResults: () => void;
     selectedCountyResult: RankedCounty | null;
+    /** successful model runs in this browser, newest first */
+    searchHistory: SearchHistoryEntry[];
+    removeSearch: (id: string) => void;
+    clearSearchHistory: () => void;
 }>({
     county: null,
     setCounty: () => {},
@@ -72,6 +77,9 @@ const MapContext = createContext<{
     runInference: async () => {},
     clearInferenceResults: () => {},
     selectedCountyResult: null,
+    searchHistory: [],
+    removeSearch: () => {},
+    clearSearchHistory: () => {},
 });
 
 type MapState = {
@@ -100,6 +108,14 @@ export function MapProvider({ children }: React.PropsWithChildren) {
     const [focusState, setFocusState] = useState<string | null>(null);
     const [zoomRequest, setZoomRequest] = useState<ZoomRequest | null>(null);
     const [viewReset, setViewReset] = useState(0);
+    const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>(loadSearchHistory);
+
+    useEffect(() => saveSearchHistory(searchHistory), [searchHistory]);
+
+    const removeSearch = useCallback((id: string) => {
+        setSearchHistory((h) => h.filter((e) => e.id !== id));
+    }, []);
+    const clearSearchHistory = useCallback(() => setSearchHistory([]), []);
 
     useEffect(() => {
         loadNationalData()
@@ -158,6 +174,11 @@ export function MapProvider({ children }: React.PropsWithChildren) {
                 ...s,
                 businessType: payload.sector,
                 county: top ? countyFromArea(top) : s.county,
+            }));
+            setSearchHistory((h) => addToHistory(h, {
+                inputs: payload,
+                at: Date.now(),
+                top: top ? { county: results[0].county, score: results[0].score } : null,
             }));
         } catch (error) {
             setInferenceError(
@@ -266,6 +287,9 @@ export function MapProvider({ children }: React.PropsWithChildren) {
                 runInference,
                 clearInferenceResults,
                 selectedCountyResult,
+                searchHistory,
+                removeSearch,
+                clearSearchHistory,
             }}
         >
             {children}

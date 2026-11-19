@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BusinessesTab } from "@/components/BusinessesTab";
 import { STATE_NAMES } from "@/lib/nationalData";
+import { formatRelativeTime } from "@/lib/searchHistory";
 import { scoreColor, tierStyle } from "@/lib/colors";
 
 function statusMessage(status: string, notes: string): { label: string; detail: string } | null {
@@ -114,15 +115,15 @@ function Brand({ onCollapse }: { onCollapse: () => void }) {
 					type="button"
 					onClick={onCollapse}
 					title="Collapse sidebar (⌘B)"
-					className="-mt-1 -mr-2 w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 rounded-sm transition-colors"
+					className="-mt-1 -mr-2 w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 rounded-md transition-colors"
 				>
 					<svg viewBox="0 0 20 20" className="w-4 h-4" fill="none">
 						<path d="m12 5-5 5 5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
 					</svg>
 				</button>
 			</div>
-			<p className="text-white font-bold text-[34px] leading-[0.95] tracking-[-0.02em] mt-2">
-				Terra<br />Trends
+			<p className="text-white font-bold text-[32px] leading-none tracking-[-0.02em] mt-2 whitespace-nowrap">
+				TerraTrends
 			</p>
 		</div>
 	);
@@ -146,7 +147,7 @@ function TierBadge({ tier }: { tier: string }) {
 	const s = tierStyle(tier);
 	return (
 		<span
-			className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap"
+			className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap"
 			style={{ background: s.bg, color: s.text }}
 		>
 			<span className="w-1.5 h-1.5 rounded-full" style={{ background: s.dot }} />
@@ -175,6 +176,83 @@ function Spinner({ className = "" }: { className?: string }) {
 /* ------------------------------------------------------------------------- */
 /* Form                                                                       */
 /* ------------------------------------------------------------------------- */
+
+function SearchHistory() {
+	const { searchHistory, runInference, isRunningInference, removeSearch, clearSearchHistory } = useMapState();
+	const [, setTick] = useState(0);
+
+	// Keep the relative timestamps fresh while the form is open.
+	useEffect(() => {
+		const timer = window.setInterval(() => setTick((t) => t + 1), 30_000);
+		return () => window.clearInterval(timer);
+	}, []);
+
+	if (searchHistory.length === 0) return null;
+
+	return (
+		<section className="flex flex-col gap-2">
+			<div className="flex items-center justify-between">
+				<h3 className="text-sm font-semibold text-slate-800">History</h3>
+				<button
+					type="button"
+					onClick={clearSearchHistory}
+					className="text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+				>
+					Clear
+				</button>
+			</div>
+			<ul className="flex flex-col gap-1.5">
+				{searchHistory.map((entry) => (
+					<li key={entry.id} className="group relative">
+						<button
+							type="button"
+							disabled={isRunningInference}
+							onClick={() => void runInference(entry.inputs)}
+							title="Run again"
+							className="w-full text-left rounded-md border border-slate-200 bg-white px-3 py-2.5 pr-9 hover:border-teal-700/40 hover:bg-stone-50 disabled:opacity-60 disabled:cursor-wait transition-colors"
+						>
+							<div className="flex items-baseline justify-between gap-3">
+								<p className="text-sm font-semibold text-slate-900 truncate" title={entry.inputs.sector}>
+									{entry.inputs.sector}
+								</p>
+								<span className="text-[11px] text-slate-400 shrink-0 tabular">{formatRelativeTime(entry.at)}</span>
+							</div>
+							<Meta
+								className="text-[11px] text-slate-500 tabular mt-0.5"
+								items={[
+									formatCurrency(entry.inputs.revenue),
+									`${entry.inputs.employee_count} staff`,
+									`est. ${entry.inputs.founding_year}`,
+									entry.inputs.horizon,
+								]}
+							/>
+							{entry.top && (
+								<Meta
+									className="text-[11px] text-slate-500 mt-1"
+									items={[
+										<span key="c">Top: <span className="font-semibold text-slate-700">{entry.top.county}</span></span>,
+										<span key="s" className="tabular">{entry.top.score.toFixed(1)}</span>,
+									]}
+								/>
+							)}
+						</button>
+						<button
+							type="button"
+							onClick={() => removeSearch(entry.id)}
+							title="Remove from history"
+							aria-label={`Remove ${entry.inputs.sector} from history`}
+							className="absolute top-2 right-1.5 w-6 h-6 rounded-md flex items-center justify-center text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-slate-800 hover:bg-slate-100 transition-opacity"
+						>
+							<svg viewBox="0 0 20 20" className="w-3.5 h-3.5" fill="none">
+								<path d="m6 6 8 8M14 6l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
+							</svg>
+						</button>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
 
 function InferenceForm() {
 	const { runInference, isRunningInference, inferenceError } = useMapState();
@@ -279,7 +357,7 @@ function InferenceForm() {
 								key={horizon}
 								type="button"
 								onClick={() => setForm((prev) => ({ ...prev, horizon }))}
-								className={`h-9 rounded-lg text-sm font-semibold transition-all ${
+								className={`h-9 rounded-sm text-sm font-semibold transition-all ${
 									form.horizon === horizon
 										? "bg-white text-teal-700 shadow-soft"
 										: "text-slate-500 hover:text-slate-800"
@@ -305,6 +383,8 @@ function InferenceForm() {
 					{inferenceError}
 				</div>
 			)}
+
+			<SearchHistory />
 
 			<div className="mt-auto grid grid-cols-3 gap-2 pt-4 border-t border-slate-200">
 				{[
@@ -347,8 +427,8 @@ function RankedCountyRow({ county, onSelect }: { county: RankedCounty; onSelect:
 					)}
 				</div>
 				<div className="flex items-center gap-2 mt-1">
-					<div className="h-1 flex-1 rounded-full bg-slate-100 overflow-hidden">
-						<div className="h-full rounded-full bg-teal-600" style={{ width: `${Math.max(county.score, 2)}%` }} />
+					<div className="h-1 flex-1 bg-slate-100 overflow-hidden">
+						<div className="h-full bg-teal-600" style={{ width: `${Math.max(county.score, 2)}%` }} />
 					</div>
 					<span className="text-[11px] text-slate-500 tabular w-16 text-right shrink-0 whitespace-nowrap">
 						{formatPopulation(county.population)} pop
@@ -534,7 +614,7 @@ function OutlookBar({ result }: { result: RankedCounty }) {
 				{parts.map((p) => (
 					<div key={p.key}>
 						<div className="flex items-center gap-1.5">
-							<span className="w-2 h-2 rounded-sm" style={{ background: p.color }} />
+							<span className="w-2 h-2 rounded-full" style={{ background: p.color }} />
 							<span className="text-[11px] text-slate-500">{p.key}</span>
 						</div>
 						<p className="text-sm font-semibold text-slate-900 tabular mt-0.5">{Math.round((p.value / total) * 100)}%</p>
@@ -567,7 +647,7 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 					<YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={(v) => `${v}%`} axisLine={false} tickLine={false} />
 					<Tooltip
 						formatter={(v: number) => [`${v}%`, "GDP change"]}
-						contentStyle={{ borderRadius: 10, border: "1px solid #e2e8f0", fontSize: 12, boxShadow: "0 8px 24px rgba(15,23,42,0.08)" }}
+						contentStyle={{ borderRadius: 6, border: "1px solid #e2e8f0", fontSize: 12, boxShadow: "0 8px 24px rgba(15,23,42,0.08)" }}
 					/>
 					{hasNegative && <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="3 3" />}
 					<Line
@@ -593,7 +673,7 @@ function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: 
 
 	return (
 		<div className="flex flex-col gap-3 p-5">
-			<div className="flex items-center gap-5 rounded-lg p-4 bg-white border border-slate-200 shadow-soft">
+			<div className="flex items-center gap-5 rounded-md p-4 bg-white border border-slate-200 shadow-soft">
 				<ScoreRing score={result.score} />
 				<div className="flex flex-col gap-2 min-w-0">
 					<TierBadge tier={result.tier} />
@@ -683,7 +763,7 @@ function CountyDetail() {
 							key={key}
 							type="button"
 							onClick={() => setTab(key)}
-							className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+							className={`h-8 rounded-sm text-xs font-semibold transition-all ${
 								tab === key ? "bg-white text-teal-700 shadow-soft" : "text-slate-500 hover:text-slate-800"
 							}`}
 						>
@@ -730,7 +810,7 @@ function ResultsHeader() {
 			<button
 				type="button"
 				onClick={clearInferenceResults}
-				className="shrink-0 h-8 px-3 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors"
+				className="shrink-0 h-8 px-3 rounded-md text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors"
 			>
 				New search
 			</button>
