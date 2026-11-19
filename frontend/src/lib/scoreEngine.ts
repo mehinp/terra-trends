@@ -1,6 +1,6 @@
 /**
- * Client-side port of analysis/terra_trends/pipeline/score_engine.py (score all areas)
- * and analysis/terra_trends/models/survival.py (survival model).
+ * Client-side twin of analysis/terra_trends/pipeline/score_engine.py (rank all areas)
+ * and analysis/terra_trends/models/survival.py (survival model); keep them in sync.
  *
  * The county signals the survival model needs (employment trend, wage and
  * income ratios, saturation, volatility) are precomputed per area and sector
@@ -236,7 +236,8 @@ export async function scoreAllCounties(request: InferenceRequest): Promise<Ranke
     }
 
     // Sort descending, assign ranks (areas with no forecast sort last)
-    results.sort((a, b) => b.score - a.score);
+    results.sort((a, b) =>
+        Number(a.status !== "ok") - Number(b.status !== "ok") || b.score - a.score);
     results.forEach((r, i) => { r.rank = i + 1; });
 
     return results.map(({ expected_val: _ev, ...rest }) => rest as RankedCounty);

@@ -11,9 +11,10 @@ import unittest
 class InstalledPackageTests(unittest.TestCase):
     def test_console_commands_offer_help_from_an_empty_directory(self):
         commands = (
+            "terra-trends-build-data",
             "terra-trends-train",
+            "terra-trends-build-bundle",
             "terra-trends-score",
-            "terra-trends-generate-forecasts",
             "terra-trends-search",
         )
         extension = ".exe" if os.name == "nt" else ""
@@ -32,24 +33,34 @@ class InstalledPackageTests(unittest.TestCase):
                     self.assertIn("--help", result.stdout)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
-    def test_api_uses_default_csvs_from_an_unrelated_directory(self):
+    def test_api_ranks_every_county_from_an_unrelated_directory(self):
         code = """
-import contextlib, io
+import json
 from fastapi.testclient import TestClient
 from terra_trends.api import app
-from terra_trends.paths import MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH
-for path in (MERGED_DATA_PATH, QCEW_DATA_PATH, STATIC_FORECASTS_PATH):
-    assert path.is_absolute() and path.is_file(), path
-with contextlib.redirect_stdout(io.StringIO()):
-    response = TestClient(app).post('/analysis/predict', json={
-        'sector': 'Retail trade', 'revenue': 500000, 'employee_count': 10,
-        'founding_year': 2015, 'horizon': '3y',
-    })
+from terra_trends.paths import RUNTIME_BUNDLE_DIR
+areas = json.loads((RUNTIME_BUNDLE_DIR / 'counties.json').read_text())['areas']
+assert len(areas) > 3000, len(areas)
+client = TestClient(app)
+response = client.post('/analysis/predict', json={
+    'sector': 'Retail trade', 'revenue': 500000, 'employee_count': 10,
+    'founding_year': 2015, 'horizon': '3y',
+})
 assert response.status_code == 200, response.text
 rows = response.json()
-assert len(rows) == 159
-assert len({row['county'] for row in rows}) == 159
-assert all(row['status'] == 'ok' for row in rows)
+assert len(rows) == len(areas)
+assert len({row['fips'] for row in rows}) == len(areas)
+states = {row['state'] for row in rows if row['status'] == 'ok'}
+assert len(states) == 51, sorted(states)  # 50 states and DC
+assert [row['rank'] for row in rows] == list(range(1, len(rows) + 1))
+ok = [row for row in rows if row['status'] == 'ok']
+assert ok[0]['score'] == 100.0 and ok[-1]['score'] == 0.0
+assert rows.index(ok[-1]) == len(ok) - 1  # unranked counties come last
+bad = client.post('/analysis/predict', json={
+    'sector': 'Not a sector', 'revenue': 1, 'employee_count': 1,
+    'founding_year': 2015, 'horizon': '3y',
+})
+assert bad.status_code == 422, bad.text
 """
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(

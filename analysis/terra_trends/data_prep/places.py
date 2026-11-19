@@ -14,15 +14,13 @@ class PlacesSearcher:
         self.api_key = api_key
         self.base_url = "https://maps.googleapis.com/maps/api/place"
 
-    def geocode_county(
-        self, county_name: str, state: str = "Georgia"
-    ) -> Optional[Dict]:
+    def geocode_county(self, county_name: str, state: str) -> Optional[Dict]:
         """
         Geocode a county to get its location and bounds.
 
         Args:
             county_name: Name of the county (e.g., "Fulton")
-            state: State name (default: "Georgia")
+            state: State name or abbreviation (e.g., "Georgia" or "TX")
 
         Returns:
             Dictionary with location data or None if not found
@@ -198,9 +196,10 @@ def main():
     """Main function to run the places search."""
 
     parser = argparse.ArgumentParser(
-        description="Search Google Places in Georgia counties"
+        description="Search Google Places in a U.S. county"
     )
     parser.add_argument("county", nargs="?", help="County name")
+    parser.add_argument("state", nargs="?", help="State name or abbreviation")
     parser.add_argument("category", nargs="?", help="Business category")
     args = parser.parse_args()
 
@@ -214,29 +213,31 @@ def main():
         sys.exit(1)
 
     # Get user input
-    if args.county is not None and args.category is not None:
+    if None not in (args.county, args.state, args.category):
         county_name = args.county
+        state = args.state
         category = args.category
     else:
-        print("🔍 Google Places Search for Georgia Counties\n")
+        print("🔍 Google Places Search for U.S. Counties\n")
         county_name = input("Enter county name (e.g., Fulton): ").strip()
+        state = input("Enter state (e.g., Georgia or TX): ").strip()
         category = input(
             "Enter business category (e.g., gym, restaurant, coffee shop): "
         ).strip()
 
-    if not county_name or not category:
-        print("Error: County name and category are required.")
+    if not county_name or not state or not category:
+        print("Error: County name, state and category are required.")
         sys.exit(1)
 
     # Initialize searcher
     searcher = PlacesSearcher(api_key)
 
     # Step 1: Geocode the county
-    print(f"\n🌍 Finding location for {county_name} County, Georgia...")
-    county_data = searcher.geocode_county(county_name, "Georgia")
+    print(f"\n🌍 Finding location for {county_name} County, {state}...")
+    county_data = searcher.geocode_county(county_name, state)
 
     if not county_data:
-        print(f"Could not find {county_name} County, Georgia.")
+        print(f"Could not find {county_name} County, {state}.")
         sys.exit(1)
 
     print(f"✅ Found: {county_data['formatted_address']}")
@@ -248,7 +249,7 @@ def main():
     print(f"\n🔎 Searching for '{category}' in {county_name} County...")
 
     # Use text search which tends to work better for county-wide searches
-    query = f"{category} in {county_name} County, Georgia"
+    query = f"{category} in {county_name} County, {state}"
     results = searcher.search_places_text(query, county_data["location"], radius=30000)
 
     # If text search doesn't return many results, try nearby search

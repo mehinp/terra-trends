@@ -26,6 +26,14 @@ from terra_trends.data_prep.preprocessing import (
 )
 
 SEQ_LEN = 6
+# The two fixture counties border each other.
+FIXTURE_NEIGHBORS = {13001: [13005], 13005: [13001]}
+
+
+def prepare(path, **options):
+    """prepare_data with the fixture's neighbor table instead of the national file."""
+    options.setdefault("neighbors", FIXTURE_NEIGHBORS)
+    return prepare_data(path, **options)
 
 
 def training_fixture():
@@ -60,7 +68,7 @@ class PreprocessingTests(unittest.TestCase):
         cls.frame = training_fixture()
         cls.frame.to_csv(cls.path, index=False)
         with contextlib.redirect_stdout(io.StringIO()):
-            cls.data = prepare_data(cls.path)
+            cls.data = prepare(cls.path)
 
     def test_arrays_cover_counties_years_and_sectors(self):
         data = self.data
@@ -113,7 +121,7 @@ class PreprocessingTests(unittest.TestCase):
         path = Path(self.directory.name) / "leading_gap.csv"
         frame.to_csv(path, index=False)
         with contextlib.redirect_stdout(io.StringIO()):
-            other = prepare_data(path)
+            other = prepare(path)
         self.assertEqual(other.imputed_arr[0, other.year2idx[2011], 2], 1.0)
         self.assertEqual(other.sector_arr[0, other.year2idx[2011], 2], 0.0)
 
@@ -186,7 +194,7 @@ class PreprocessingTests(unittest.TestCase):
         # Neighbors are not truncated to the first three.
         neighbors = {13001: [13005, 99991, 99992, 99993, 99994]}
         with contextlib.redirect_stdout(io.StringIO()):
-            other = prepare_data(self.path, neighbors=neighbors)
+            other = prepare(self.path, neighbors=neighbors)
         self.assertEqual(other.neighbor_arr[0, 3, 1], other.sector_arr[1, 3, 1])
 
     def test_extra_county_and_sector_features_extend_the_inputs(self):
@@ -199,7 +207,7 @@ class PreprocessingTests(unittest.TestCase):
             .iloc[:-1]
         )
         with contextlib.redirect_stdout(io.StringIO()):
-            data = prepare_data(
+            data = prepare(
                 self.path,
                 extra_county_features=county_extra,
                 extra_sector_features=sector_extra,
@@ -216,7 +224,7 @@ class PreprocessingTests(unittest.TestCase):
 
     def test_relative_label_mode_uses_training_quartile_bins(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            relative = prepare_data(self.path, label_mode="relative")
+            relative = prepare(self.path, label_mode="relative")
         bins = relative.class_bins
         self.assertEqual(len(bins), 5)
         self.assertEqual((bins[0], bins[-1]), (-np.inf, np.inf))
@@ -231,7 +239,7 @@ class PreprocessingTests(unittest.TestCase):
             (relative.label_arr[0][valid] != relative.label_arr[1][valid]).mean() > 0.5
         )
         with self.assertRaisesRegex(ValueError, "label_mode"):
-            prepare_data(self.path, label_mode="bogus")
+            prepare(self.path, label_mode="bogus")
 
     def test_dataset_returns_training_tensor_types(self):
         samples = build_samples(self.data, "train", seq_len=SEQ_LEN)
@@ -247,7 +255,7 @@ class PreprocessingTests(unittest.TestCase):
         path = Path(self.directory.name) / "one_county.csv"
         self.frame[self.frame["County"] == "Appling, GA"].to_csv(path, index=False)
         with contextlib.redirect_stdout(io.StringIO()):
-            other = prepare_data(path)
+            other = prepare(path)
         self.assertEqual(len(self.data.counties), 2)
         self.assertEqual(len(other.counties), 1)
         self.assertFalse(np.shares_memory(self.data.sector_arr, other.sector_arr))

@@ -1,10 +1,12 @@
-""" ""
+"""Train the county x sector growth LSTM on every U.S. county (BEA area).
+
 Architecture:
-  - Sector embedding   (20 sectors   → 8-dim)
-  - County embedding   (159 counties → 16-dim)
-  - Economic features  (5 macro features, normalized)
-  - Neighbor features  (avg growth of all adjacent counties, same sector)
-  - LSTM (64 hidden, 2 layers, dropout=0.4)
+  - Sector embedding   (20 sectors        → 8-dim)
+  - County embedding   (~3,100 BEA areas  → 8-dim)
+  - Economic features  (preprocessing.MACRO_FEATURES, normalized)
+  - Neighbor features  (avg growth of all adjacent counties, same sector,
+                        including neighbors across state lines)
+  - LSTM (32 hidden, 1 layer, dropout=0.4)
   - Linear head → 4-class softmax per forecast step
 
 Class definitions (on the forward 3yr average growth starting at the target year):
@@ -13,10 +15,10 @@ Class definitions (on the forward 3yr average growth starting at the target year
   2  moderate   : +5pp to +20pp
   3  strong     : > +20pp
 
-Output:
-  lstm_model_v2.pt  — model weights + full config
-  lstm_eval_v2.csv  — per-sector test metrics
-  lstm_metrics_v2.json — validation/test metrics with naive baselines
+Output (in --output-dir):
+  lstm_model.pt      — model weights + full config (read by terra-trends-build-bundle)
+  lstm_eval.csv      — per-sector test metrics
+  lstm_metrics.json  — validation/test metrics with naive baselines
 """
 
 import argparse
@@ -37,7 +39,7 @@ from sklearn.metrics import confusion_matrix, f1_score
 import json
 
 from ..models.model import TerraLSTM
-from ..paths import MERGED_DATA_PATH
+from ..paths import MODEL_FILENAME, NATIONAL_DATA_PATH, NEIGHBORS_PATH
 from ..data_prep.preprocessing import (
     IGNORE_INDEX,
     LABEL_WINDOW,
@@ -50,6 +52,7 @@ from ..data_prep.preprocessing import (
     TerraDataset,
     TrainingData,
     build_samples,
+    load_neighbors,
     prepare_data,
 )
 
@@ -75,11 +78,12 @@ N_CLASSES = 4
 BATCH_SIZE = 512
 EPOCHS = 150
 LR = 3e-4
-HIDDEN_SIZE = 64
-NUM_LAYERS = 2
+# Size chosen on the national data: larger models did not validate better.
+HIDDEN_SIZE = 32
+NUM_LAYERS = 1
 DROPOUT = 0.4
 SECTOR_EMB_DIM = 8
-COUNTY_EMB_DIM = 16
+COUNTY_EMB_DIM = 8
 YEAR_EMB_DIM = 0  # calendar-year embeddings cannot extrapolate to unseen years
 WEIGHT_DECAY = 1e-4
 
@@ -232,7 +236,7 @@ class TrainResult:
 
 
 def train_model(
-    data_path: str | Path = MERGED_DATA_PATH,
+    data_path: str | Path = NATIONAL_DATA_PATH,
     epochs: int = EPOCHS,
     seed: int = SEED,
     hidden_size: int = HIDDEN_SIZE,
@@ -426,7 +430,7 @@ def train_model(
 
 
 def train(
-    data_path: str | Path = MERGED_DATA_PATH,
+    data_path: str | Path = NATIONAL_DATA_PATH,
     output_dir: str | Path = ".",
     epochs: int = EPOCHS,
     **data_options,
@@ -443,13 +447,13 @@ def train(
         "F1_macro", ascending=False
     )
     output_dir.mkdir(parents=True, exist_ok=True)
-    eval_path = output_dir / "lstm_eval_v2.csv"
+    eval_path = output_dir / "lstm_eval.csv"
     eval_df.to_csv(eval_path)
-    (output_dir / "lstm_metrics_v2.json").write_text(json.dumps(metrics, indent=2))
-    print(f"\n✓ Eval saved to {eval_path} and lstm_metrics_v2.json")
+    (output_dir / "lstm_metrics.json").write_text(json.dumps(metrics, indent=2))
+    print(f"\n✓ Eval saved to {eval_path} and lstm_metrics.json")
 
     print("\nSaving...")
-    model_path = output_dir / "lstm_model_v2.pt"
+    model_path = output_dir / MODEL_FILENAME
     torch.save(
         {
             "model_state": result.state,
@@ -460,7 +464,7 @@ def train(
             "sector2idx": {s: i for i, s in enumerate(SECTOR_COLS)},
             "year2idx": data.year2idx,
             "county2fips": data.county2fips,
-            "ga_neighbors": data.neighbors,
+            "neighbors": data.neighbors,
             "sector_scalers": data.sector_scalers,
             "macro_scalers": data.macro_scalers,
             "sector_winsor_bounds": data.sector_winsor_bounds,
@@ -471,7 +475,7 @@ def train(
             "class_growth_rates": CLASS_GROWTH_RATES,
             "years": data.years,
             "metrics": metrics,
-            "model_version": "terratrends_lstm_v3_expanded",
+            "model_version": "terratrends_lstm_national",
         },
         model_path,
     )
@@ -481,7 +485,9 @@ def train(
 
 def main():
     parser = argparse.ArgumentParser(description="Train the Terra Trends LSTM model")
-    parser.add_argument("--data", default=MERGED_DATA_PATH, help="Merged training CSV")
+    parser.add_argument(
+        "--data", default=NATIONAL_DATA_PATH, help="National county-year table"
+    )
     parser.add_argument(
         "--output-dir",
         default=".",
@@ -500,12 +506,13 @@ def main():
     parser.add_argument("--dropout", type=float, default=DROPOUT)
     parser.add_argument(
         "--neighbors",
-        help="JSON file mapping county FIPS to adjacent FIPS (default: Georgia table)",
+        default=NEIGHBORS_PATH,
+        help="JSON file mapping county FIPS to adjacent FIPS",
     )
     parser.add_argument(
         "--macro-features",
         nargs="+",
-        help="County-year macro columns to use (default: the five Georgia features)",
+        help="County-year macro columns to use (default: MACRO_FEATURES)",
     )
     args = parser.parse_args()
     if args.epochs < 1:
@@ -520,9 +527,7 @@ def main():
     ):
         if getattr(args, name) != globals()[name.upper()]:
             options[name] = getattr(args, name)
-    if args.neighbors:
-        from ..data_prep.national_data import load_neighbors
-
+    if Path(args.neighbors) != NEIGHBORS_PATH:
         options["neighbors"] = load_neighbors(args.neighbors)
     if args.macro_features:
         options["macro_features"] = args.macro_features
