@@ -10,11 +10,19 @@ export type { MapCounty };
 /** Ranking results keyed by area code. */
 export type CountyRankingMap = Record<string, RankedCounty>;
 
+/** A request for the map to fly to a county; `id` makes repeat requests distinct. */
+export type ZoomRequest = { memberFips: string[]; id: number };
+export type SetCountyOptions = { zoom?: boolean };
+
 const MapContext = createContext<{
     // Represented by tuple of state id, and county id
     county: MapCounty | null;
-    setCounty: (county: MapCounty) => void;
+    setCounty: (county: MapCounty, options?: SetCountyOptions) => void;
     clearCounty: () => void;
+    /** latest fly-to-county request for the map */
+    zoomRequest: ZoomRequest | null;
+    /** bumps whenever the map should return to the national/state view */
+    viewReset: number;
 
     businessType: string | null;
     setBusinessType: (businessType: string) => void;
@@ -41,6 +49,8 @@ const MapContext = createContext<{
     county: null,
     setCounty: () => {},
     clearCounty: () => {},
+    zoomRequest: null,
+    viewReset: 0,
 
     businessType: null,
     setBusinessType: () => {},
@@ -88,6 +98,8 @@ export function MapProvider({ children }: React.PropsWithChildren) {
     const [nationalData, setNationalData] = useState<NationalData | null>(null);
     const [nationalDataError, setNationalDataError] = useState<string | null>(null);
     const [focusState, setFocusState] = useState<string | null>(null);
+    const [zoomRequest, setZoomRequest] = useState<ZoomRequest | null>(null);
+    const [viewReset, setViewReset] = useState(0);
 
     useEffect(() => {
         loadNationalData()
@@ -115,16 +127,18 @@ export function MapProvider({ children }: React.PropsWithChildren) {
     useEffect(() => { rankedCountiesRef.current = rankedCounties; }, [rankedCounties]);
 
     //antony
-    const setCountyWithBusinessTypeCheck = useCallback((county: MapCounty) => {
-            setMapState((s) => {
-                if (rankedCountiesRef.current.length === 0) return s;
-
-                return {
-                    businessType: s.businessType,
-                    county
-                };
-            });
+    const setCountyWithBusinessTypeCheck = useCallback((county: MapCounty, options?: SetCountyOptions) => {
+            if (rankedCountiesRef.current.length === 0) return;
+            setMapState((s) => ({ businessType: s.businessType, county }));
+            if (options?.zoom) {
+                setZoomRequest({ memberFips: county.memberFips, id: Date.now() });
+            }
     }, [setMapState]);
+
+    const clearCounty = useCallback(() => {
+        setMapState((s) => ({ ...s, county: null }));
+        setViewReset((n) => n + 1);
+    }, []);
 
     const runInference = useCallback(async (payload: InferenceRequest) => {
         setIsRunningInference(true);
@@ -166,6 +180,7 @@ export function MapProvider({ children }: React.PropsWithChildren) {
             ...s,
             county: null,
         }));
+        setViewReset((n) => n + 1);
     }, []);
 
     useEffect(() => {
@@ -222,7 +237,9 @@ export function MapProvider({ children }: React.PropsWithChildren) {
             value={{
                 county: mapState.county,
                 setCounty: setCountyWithBusinessTypeCheck,
-                clearCounty: () => setMapState((s) => ({ ...s, county: null })),
+                clearCounty,
+                zoomRequest,
+                viewReset,
 
                 businessType: mapState.businessType,
                 setBusinessType: (b) => {
