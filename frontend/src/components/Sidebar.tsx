@@ -7,6 +7,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { BusinessesTab } from "@/components/BusinessesTab";
 import { STATE_NAMES } from "@/lib/nationalData";
 import { formatRelativeTime } from "@/lib/searchHistory";
+import { averageBusiness, sectorStandings, type SectorStanding } from "@/lib/sectorStrengths";
 import { scoreColor, tierStyle } from "@/lib/colors";
 
 function statusMessage(status: string, notes: string): { label: string; detail: string } | null {
@@ -87,6 +88,12 @@ function formatCurrency(value: number): string {
 	}).format(value);
 }
 
+/** "Top 0.2%" below 1%, whole percents above. */
+function formatTopShare(rank: number, total: number): string {
+	const pct = (rank / total) * 100;
+	return pct < 1 ? `Top ${Math.max(0.1, Math.ceil(pct * 10) / 10).toFixed(1)}%` : `Top ${Math.ceil(pct)}%`;
+}
+
 function formatPopulation(value: number): string {
 	return new Intl.NumberFormat("en-US", { notation: value >= 10_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(value);
 }
@@ -106,11 +113,25 @@ function LogoMark({ className = "w-6 h-6" }: { className?: string }) {
 	);
 }
 
-function Brand({ onCollapse }: { onCollapse: () => void }) {
+function Brand({ onCollapse, onBack }: { onCollapse: () => void; onBack: (() => void) | null }) {
 	return (
 		<div className="bg-teal-700 px-6 pt-5 pb-5 shrink-0">
 			<div className="flex items-start justify-between">
-				<span className="block w-6 h-[3px] mt-1.5 bg-orange-400" />
+				{onBack ? (
+					<button
+						type="button"
+						onClick={onBack}
+						title="Back (⌘[)"
+						className="-mt-1 -ml-2 h-7 pl-1.5 pr-2.5 flex items-center gap-1 rounded-md text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+					>
+						<svg viewBox="0 0 20 20" className="w-4 h-4" fill="none">
+							<path d="M16 10H4.5M9 5l-5 5 5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
+						</svg>
+						Back
+					</button>
+				) : (
+					<span className="block w-6 h-[3px] mt-1.5 bg-orange-400" />
+				)}
 				<button
 					type="button"
 					onClick={onCollapse}
@@ -257,13 +278,7 @@ function SearchHistory() {
 function InferenceForm() {
 	const { runInference, isRunningInference, inferenceError } = useMapState();
 
-	const [form, setForm] = useState({
-		sector: "",
-		revenue: "",
-		employee_count: "",
-		founding_year: "",
-		horizon: "3y" as "1y" | "3y" | "5y",
-	});
+	const { formDraft: form, setFormDraft: setForm } = useMapState();
 
 	const [errors, setErrors] = useState<FormErrors>({});
 
@@ -665,11 +680,169 @@ function GdpChart({ areaFips }: { areaFips: string }) {
 	);
 }
 
+const BEST_SECTOR_COUNT = 5;
+
+const PROFILE_INPUTS: InferenceRequest = averageBusiness(VALID_SECTORS[0], "3y");
+
+/** The county's national rank in every sector. */
+function useSectorStandings(areaFips: string | null, inputs: InferenceRequest) {
+	const [state, setState] = useState<{ key: string; standings: SectorStanding[] | null; error: boolean }>({
+		key: "",
+		standings: null,
+		error: false,
+	});
+	const key = areaFips ? `${areaFips}|${JSON.stringify(inputs)}` : "";
+
+	useEffect(() => {
+		if (!areaFips) return;
+		let cancelled = false;
+		sectorStandings(inputs)
+			.then((byArea) => !cancelled && setState({ key, standings: byArea.get(areaFips) ?? [], error: false }))
+			.catch(() => !cancelled && setState({ key, standings: null, error: true }));
+		return () => { cancelled = true; };
+	}, [inputs, areaFips, key]);
+
+	return state.key === key ? state : { standings: null, error: false };
+}
+
+function SectorRow({ position, standing, onSelect }: { position: number; standing: SectorStanding; onSelect: () => void }) {
+	return (
+		<button
+			type="button"
+			onClick={onSelect}
+			title={`Use ${standing.sector} in the model`}
+			className="group w-full text-left flex items-center gap-3 rounded-md px-2.5 py-2 hover:bg-stone-100 transition-colors"
+		>
+			<span className="w-5 text-right text-xs font-medium text-slate-400 tabular shrink-0">{position}</span>
+			<div className="flex-1 min-w-0">
+				<div className="flex items-baseline justify-between gap-2">
+					<p className="text-sm font-medium text-slate-800 truncate group-hover:text-teal-800">{standing.sector}</p>
+					<span className="text-xs font-semibold text-slate-900 tabular shrink-0">#{standing.rank.toLocaleString()}</span>
+				</div>
+				<div className="flex items-center gap-2 mt-1">
+					<div className="h-1 flex-1 bg-slate-100 overflow-hidden">
+						<div className="h-full bg-teal-600" style={{ width: `${Math.max(2, (1 - standing.percentile) * 100)}%` }} />
+					</div>
+					<span className="text-[11px] text-slate-500 tabular w-16 text-right shrink-0">
+						{formatTopShare(standing.rank, standing.total)}
+					</span>
+				</div>
+			</div>
+		</button>
+	);
+}
+
+function BestSectors({ areaFips, onPick }: { areaFips: string; onPick: (sector: string) => void }) {
+	const { standings, error } = useSectorStandings(areaFips, PROFILE_INPUTS);
+	const [showAll, setShowAll] = useState(false);
+	if (error) return null;
+	const visible = showAll ? standings ?? [] : (standings ?? []).slice(0, BEST_SECTOR_COUNT);
+
+	return (
+		<div className="rounded-md bg-white border border-slate-200 shadow-soft p-4">
+			<div className="flex items-baseline justify-between">
+				<p className="text-sm font-semibold text-slate-800">Best sectors</p>
+				<p className="text-[11px] text-slate-400">National rank, 3y outlook</p>
+			</div>
+			{!standings ? (
+				<div className="flex flex-col gap-2 mt-3">
+					{Array.from({ length: BEST_SECTOR_COUNT }, (_, i) => (
+						<div key={i} className="h-10 rounded-md bg-slate-100 animate-pulse" />
+					))}
+				</div>
+			) : standings.length === 0 ? (
+				<p className="text-sm text-slate-500 mt-2">No sector forecasts for this county.</p>
+			) : (
+				<>
+					<div className="flex flex-col gap-0.5 mt-2 -mx-2.5">
+						{visible.map((s, i) => (
+							<SectorRow key={s.sector} position={i + 1} standing={s} onSelect={() => onPick(s.sector)} />
+						))}
+					</div>
+					{standings.length > BEST_SECTOR_COUNT && (
+						<button
+							type="button"
+							onClick={() => setShowAll((v) => !v)}
+							className="mt-2 text-xs font-medium text-teal-700 hover:text-teal-600"
+						>
+							{showAll ? "Show top 5" : `Show all ${standings.length}`}
+						</button>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
+/** County view when no model run is active: what the county is strongest at. */
+function CountyProfile() {
+	const { county, clearCounty, setCounty, nationalData, setFormDraft } = useMapState();
+	if (!county) return null;
+	const index = county.areaFips ? nationalData?.areaByFips.get(county.areaFips) : undefined;
+	const area = index !== undefined ? nationalData?.areas[index] : undefined;
+
+	const pick = (sector: string) => {
+		setFormDraft((f) => ({ ...f, sector }));
+		clearCounty();
+	};
+
+	return (
+		<div className="flex-1 flex flex-col min-h-0" key={county.areaFips ?? county.label}>
+			<div className="px-5 pt-4 pb-4 border-b border-slate-200 fade-up">
+				<button
+					type="button"
+					onClick={clearCounty}
+					className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-600 transition-colors"
+				>
+					<svg viewBox="0 0 20 20" className="w-3.5 h-3.5" fill="none">
+						<path d="m12 5-5 5 5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+					</svg>
+					Model inputs
+				</button>
+				<div className="flex items-end justify-between gap-3 mt-2">
+					<div className="min-w-0">
+						<h2 className="text-2xl font-bold text-slate-900 tracking-tight truncate">{county.name}</h2>
+						<Meta
+							className="text-sm text-slate-500 mt-0.5"
+							items={[
+								county.state ? STATE_NAMES[county.state] ?? county.state : county.label,
+								area?.pop ? `${formatPopulation(Math.round(area.pop))} people` : null,
+							]}
+						/>
+					</div>
+					<button
+						type="button"
+						onClick={() => setCounty(county, { zoom: true })}
+						title="Zoom to county"
+						className="shrink-0 w-9 h-9 rounded-md border border-slate-200 bg-white shadow-soft text-slate-500 hover:text-teal-700 hover:border-teal-700/30 flex items-center justify-center transition-colors"
+					>
+						<svg viewBox="0 0 20 20" className="w-4 h-4" fill="none">
+							<circle cx="10" cy="10" r="6" stroke="currentColor" strokeWidth="1.6" />
+							<circle cx="10" cy="10" r="1.8" fill="currentColor" />
+							<path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+						</svg>
+					</button>
+				</div>
+			</div>
+			<div className="flex-1 overflow-y-auto thin-scroll fade-up">
+				<div className="flex flex-col gap-3 p-5">
+					{county.areaFips ? (
+						<BestSectors areaFips={county.areaFips} onPick={pick} />
+					) : (
+						<p className="text-sm text-slate-500">No data for this county.</p>
+					)}
+					<p className="text-xs text-slate-500 px-1">Select a sector to use it in the model.</p>
+					{county.areaFips && <GdpChart areaFips={county.areaFips} />}
+				</div>
+			</div>
+		</div>
+	);
+}
+
 function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: string | null }) {
 	const { rankedCounties } = useMapState();
 	const total = rankedCounties.filter((c) => c.status === "ok").length;
 	const warning = statusMessage(result.status, result.notes);
-	const percentile = total > 0 ? Math.max(1, Math.round((result.rank / total) * 100)) : null;
 
 	return (
 		<div className="flex flex-col gap-3 p-5">
@@ -681,8 +854,8 @@ function CountyOverview({ result, areaFips }: { result: RankedCounty; areaFips: 
 						<span className="text-3xl font-bold tabular text-orange-700">#{result.rank.toLocaleString()}</span>
 						<span className="text-slate-500 text-sm"> of {total.toLocaleString()}</span>
 					</p>
-					{percentile !== null && (
-						<p className="text-xs text-slate-500">Top {percentile}% nationally</p>
+					{total > 0 && (
+						<p className="text-xs text-slate-500">{formatTopShare(result.rank, total)} nationally</p>
 					)}
 				</div>
 			</div>
@@ -791,7 +964,7 @@ function CountyDetail() {
 /* ------------------------------------------------------------------------- */
 
 function ResultsHeader() {
-	const { inferenceInputs, clearInferenceResults } = useMapState();
+	const { inferenceInputs, clearInferenceResults, isAverageProfile } = useMapState();
 	if (!inferenceInputs) return null;
 	return (
 		<div className="mx-5 mt-4 mb-1 flex items-center gap-3 rounded-md bg-stone-100 border border-stone-200 px-3.5 py-2.5">
@@ -799,12 +972,16 @@ function ResultsHeader() {
 				<p className="text-sm font-semibold text-slate-900 truncate" title={inferenceInputs.sector}>{inferenceInputs.sector}</p>
 				<Meta
 					className="text-[11px] text-slate-500 tabular mt-0.5"
-					items={[
-						formatCurrency(inferenceInputs.revenue),
-						`${inferenceInputs.employee_count} staff`,
-						`est. ${inferenceInputs.founding_year}`,
-						inferenceInputs.horizon,
-					]}
+					items={
+						isAverageProfile
+							? ["Average business", inferenceInputs.horizon]
+							: [
+								formatCurrency(inferenceInputs.revenue),
+								`${inferenceInputs.employee_count} staff`,
+								`est. ${inferenceInputs.founding_year}`,
+								inferenceInputs.horizon,
+							]
+					}
 				/>
 			</div>
 			<button
@@ -814,6 +991,111 @@ function ResultsHeader() {
 			>
 				New search
 			</button>
+		</div>
+	);
+}
+
+const HORIZONS: InferenceRequest["horizon"][] = ["1y", "3y", "5y"];
+const SECTORS_ALPHABETICAL = [...VALID_SECTORS].sort((a, b) => a.localeCompare(b));
+
+/** Every sector; picking one ranks all counties for a typical business in it. */
+function SectorBrowser() {
+	const { runInference, isRunningInference, inferenceInputs, isAverageProfile, nationalData } = useMapState();
+	const [horizon, setHorizon] = useState<InferenceRequest["horizon"]>(
+		isAverageProfile && inferenceInputs ? inferenceInputs.horizon : "3y",
+	);
+	const [pending, setPending] = useState<string | null>(null);
+	const [leaders, setLeaders] = useState<{ horizon: string; bySector: Record<string, string> } | null>(null);
+
+	// The #1 county per sector, from the same all-sector scoring the county profile uses.
+	useEffect(() => {
+		if (!nationalData) return;
+		let cancelled = false;
+		sectorStandings(averageBusiness(VALID_SECTORS[0], horizon))
+			.then((byArea) => {
+				const bySector: Record<string, string> = {};
+				for (const [fips, list] of byArea) {
+					for (const s of list) {
+						if (s.rank !== 1) continue;
+						const index = nationalData.areaByFips.get(fips);
+						if (index !== undefined) bySector[s.sector] = nationalData.areas[index].name;
+					}
+				}
+				if (!cancelled) setLeaders({ horizon, bySector });
+			})
+			.catch(() => !cancelled && setLeaders({ horizon, bySector: {} }));
+		return () => { cancelled = true; };
+	}, [horizon, nationalData]);
+
+	const activeSector = isAverageProfile && inferenceInputs?.horizon === horizon ? inferenceInputs.sector : null;
+	const leaderOf = leaders?.horizon === horizon ? leaders.bySector : null;
+
+	const pick = async (sector: string) => {
+		if (isRunningInference) return;
+		setPending(sector);
+		await runInference(averageBusiness(sector, horizon), { average: true, view: "rankings" });
+		setPending(null);
+	};
+
+	return (
+		<div className="flex-1 flex flex-col min-h-0 fade-up">
+			<div className="px-5 pt-5 pb-4 border-b border-slate-200 flex flex-col gap-3">
+				<div className="flex items-baseline justify-between">
+					<h2 className="text-xl font-bold text-slate-900 tracking-tight">Sectors</h2>
+					<span className="text-[11px] text-slate-400">Average business</span>
+				</div>
+				<div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-slate-100">
+					{HORIZONS.map((h) => (
+						<button
+							key={h}
+							type="button"
+							onClick={() => setHorizon(h)}
+							className={`h-8 rounded-sm text-xs font-semibold transition-all ${
+								horizon === h ? "bg-white text-teal-700 shadow-soft" : "text-slate-500 hover:text-slate-800"
+							}`}
+						>
+							{h.replace("y", " year")}{h !== "1y" ? "s" : ""}
+						</button>
+					))}
+				</div>
+			</div>
+			<ul className="flex-1 overflow-y-auto thin-scroll p-2">
+				{SECTORS_ALPHABETICAL.map((sector) => {
+					const active = sector === activeSector;
+					return (
+						<li key={sector}>
+							<button
+								type="button"
+								onClick={() => void pick(sector)}
+								disabled={isRunningInference}
+								className={`group w-full text-left flex items-center gap-3 rounded-md px-3 py-2.5 transition-colors disabled:cursor-wait ${
+									active ? "bg-teal-50" : "hover:bg-stone-100"
+								}`}
+							>
+								<div className="flex-1 min-w-0">
+									<p className={`text-sm truncate ${active ? "font-semibold text-teal-800" : "font-medium text-slate-800"}`} title={sector}>
+										{sector}
+									</p>
+									<p className="text-[11px] text-slate-500 truncate mt-0.5">
+										{leaderOf ? (
+											leaderOf[sector] ? <>#1 <span className="font-semibold text-slate-700">{leaderOf[sector]}</span></> : "No forecast"
+										) : (
+											<span className="inline-block h-2.5 w-24 rounded-sm bg-slate-100 animate-pulse align-middle" />
+										)}
+									</p>
+								</div>
+								{pending === sector ? (
+									<span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-teal-700 animate-spin shrink-0" />
+								) : (
+									<svg viewBox="0 0 20 20" className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${active ? "text-teal-700" : "text-slate-300 group-hover:text-teal-700"}`} fill="none">
+										<path d="m8 5 5 5-5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+									</svg>
+								)}
+							</button>
+						</li>
+					);
+				})}
+			</ul>
 		</div>
 	);
 }
@@ -919,7 +1201,7 @@ function ActivityButton({
 
 function SidebarContent() {
 	const { county, rankedCounties } = useMapState();
-	if (rankedCounties.length === 0) return <InferenceForm />;
+	if (rankedCounties.length === 0) return county ? <CountyProfile /> : <InferenceForm />;
 	return (
 		<>
 			<ResultsHeader />
@@ -929,9 +1211,33 @@ function SidebarContent() {
 }
 
 export default function Sidebar(): React.JSX.Element {
-	const { rankedCounties } = useMapState();
+	const { rankedCounties, sidebarView: view, setSidebarView: setView, goBack, canGoBack } = useMapState();
 	const { open, setOpen, width, setWidth, dragging, startDrag } = useSidebarLayout();
+
+	// Back: Cmd/Ctrl+[ anywhere, Alt+Left outside text fields (where it moves by word).
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			const target = e.target as HTMLElement | null;
+			const typing = target?.closest("input, textarea, select, [contenteditable]") !== null;
+			if (((e.metaKey || e.ctrlKey) && e.key === "[") || (e.altKey && e.key === "ArrowLeft" && !typing)) {
+				e.preventDefault();
+				goBack();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [goBack]);
 	const hasResults = rankedCounties.length > 0;
+
+	// Like VS Code: clicking the active view's icon collapses the panel; any other icon switches to it.
+	const activate = (next: "rankings" | "sectors") => {
+		if (open && view === next) {
+			setOpen(false);
+		} else {
+			setView(next);
+			setOpen(true);
+		}
+	};
 
 	return (
 		<div className="flex h-screen shrink-0 z-1000 shadow-float">
@@ -943,9 +1249,9 @@ export default function Sidebar(): React.JSX.Element {
 					<LogoMark className="w-8 h-8" />
 				</div>
 				<ActivityButton
-					active={open}
-					title={`${hasResults ? "Rankings" : "New analysis"} (⌘B)`}
-					onClick={() => setOpen((o) => !o)}
+					active={open && view === "rankings"}
+					title={hasResults ? "Rankings" : "Model"}
+					onClick={() => activate("rankings")}
 				>
 					{hasResults ? (
 						<svg viewBox="0 0 24 24" className="w-6 h-6" fill="none">
@@ -960,6 +1266,14 @@ export default function Sidebar(): React.JSX.Element {
 						</svg>
 					)}
 				</ActivityButton>
+				<ActivityButton active={open && view === "sectors"} title="Sectors" onClick={() => activate("sectors")}>
+					<svg viewBox="0 0 24 24" className="w-6 h-6" fill="none">
+						<rect x="4" y="4" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.8" />
+						<rect x="13.5" y="4" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.8" />
+						<rect x="4" y="13.5" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.8" />
+						<rect x="13.5" y="13.5" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.8" />
+					</svg>
+				</ActivityButton>
 			</nav>
 
 			<aside
@@ -969,8 +1283,8 @@ export default function Sidebar(): React.JSX.Element {
 				inert={!open}
 			>
 				<div className="h-full flex flex-col" style={{ width }}>
-					<Brand onCollapse={() => setOpen(false)} />
-					<SidebarContent />
+					<Brand onCollapse={() => setOpen(false)} onBack={canGoBack ? goBack : null} />
+					{view === "sectors" ? <SectorBrowser /> : <SidebarContent />}
 				</div>
 			</aside>
 
