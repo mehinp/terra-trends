@@ -2,7 +2,9 @@ import { useMapState } from "@/Map";
 import { countyFromArea } from "@/lib/mapCounty";
 import { VALID_HORIZONS, VALID_SECTORS } from "@/constants/sectors";
 import type { InferenceRequest, RankedCounty } from "@/types/businesses";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useViewportHeight } from "@/hooks/use-mobile";
+import { setMapInsets } from "@/lib/mapInsets";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BusinessesTab } from "@/components/BusinessesTab";
 import { STATE_NAMES } from "@/lib/nationalData";
@@ -1311,6 +1313,128 @@ export default function Sidebar(): React.JSX.Element {
 						dragging ? "bg-orange-400" : "group-hover:bg-orange-400/80 group-hover:delay-150"
 					}`}
 				/>
+			</div>
+		</div>
+	);
+}
+
+type Snap = "peek" | "half" | "full";
+const SNAPS: Snap[] = ["peek", "half", "full"];
+/** Room left above a full sheet so the search bar stays usable. */
+const SHEET_TOP_CLEARANCE = 72;
+const SEARCH_BAR_BOTTOM = 64;
+
+function snapHeights(viewport: number): Record<Snap, number> {
+	return { peek: 136, half: Math.round(viewport * 0.5), full: viewport - SHEET_TOP_CLEARANCE };
+}
+
+/** Phone layout: the sidebar becomes a draggable bottom sheet over a full-screen map. */
+export function MobileSheet() {
+	const { county, rankedCounties, sidebarView: view, setSidebarView, goBack, canGoBack } = useMapState();
+	const heights = snapHeights(useViewportHeight());
+	const [snap, setSnap] = useState<Snap>("half");
+	const [dragHeight, setDragHeight] = useState<number | null>(null);
+	const drag = useRef<{ startY: number; startHeight: number; moved: boolean } | null>(null);
+	const hasResults = rankedCounties.length > 0;
+
+	// Opening a county (map tap, search, list row) shows its details with the map still visible.
+	const countyKey = county ? county.areaFips ?? county.label : null;
+	const [seenCounty, setSeenCounty] = useState(countyKey);
+	if (countyKey !== seenCounty) {
+		setSeenCounty(countyKey);
+		if (countyKey) setSnap("half");
+	}
+
+	// Layout effect: runs before the map camera's passive effects, so a fly-to in the same
+	// update already frames the county above the sheet's new height.
+	const settledHeight = heights[snap];
+	useLayoutEffect(() => {
+		setMapInsets({ top: SEARCH_BAR_BOTTOM, bottom: settledHeight });
+	}, [settledHeight]);
+	useEffect(() => () => setMapInsets({ top: 0, bottom: 0 }), []);
+
+	const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		if ((e.target as HTMLElement).closest("button")) return;
+		drag.current = { startY: e.clientY, startHeight: dragHeight ?? settledHeight, moved: false };
+		e.currentTarget.setPointerCapture(e.pointerId);
+	};
+	const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		const d = drag.current;
+		if (!d) return;
+		const dy = e.clientY - d.startY;
+		if (!d.moved && Math.abs(dy) < 6) return;
+		d.moved = true;
+		setDragHeight(Math.min(heights.full, Math.max(heights.peek - 32, d.startHeight - dy)));
+	};
+	const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+		const d = drag.current;
+		drag.current = null;
+		if (!d) return;
+		if (!d.moved) {
+			// Tap on the grabber: step up, and from full drop back to half.
+			setSnap((s) => (s === "peek" ? "half" : s === "half" ? "full" : "half"));
+			return;
+		}
+		const released = d.startHeight - (e.clientY - d.startY);
+		setSnap(SNAPS.reduce((best, s) => (Math.abs(heights[s] - released) < Math.abs(heights[best] - released) ? s : best)));
+		setDragHeight(null);
+	};
+
+	const show = (next: "rankings" | "sectors") => {
+		setSidebarView(next);
+		if (snap === "peek") setSnap("half");
+	};
+
+	const tab = (active: boolean) =>
+		`h-8 px-3 rounded-sm text-xs font-semibold transition-colors ${
+			active ? "bg-white text-teal-800 shadow-soft" : "text-white/75 active:text-white"
+		}`;
+
+	return (
+		<div
+			className={`absolute inset-x-0 bottom-0 z-1001 flex flex-col bg-white rounded-t-md shadow-[0_-6px_24px_rgba(15,23,42,0.14)] overflow-hidden ${
+				dragHeight === null ? "transition-[height] duration-250 ease-out" : ""
+			}`}
+			style={{ height: dragHeight ?? settledHeight, paddingBottom: "env(safe-area-inset-bottom)" }}
+		>
+			<div
+				className="shrink-0 bg-teal-700 touch-none select-none cursor-grab active:cursor-grabbing"
+				onPointerDown={onPointerDown}
+				onPointerMove={onPointerMove}
+				onPointerUp={onPointerUp}
+				onPointerCancel={onPointerUp}
+			>
+				<div className="flex justify-center pt-2 pb-1.5">
+					<span className="w-9 h-1 rounded-full bg-white/40" />
+				</div>
+				<div className="flex items-center gap-2 px-3 pb-3">
+					{canGoBack ? (
+						<button
+							type="button"
+							onClick={goBack}
+							aria-label="Back"
+							className="w-8 h-8 -ml-1 flex items-center justify-center rounded-md text-white/85 active:bg-white/15"
+						>
+							<svg viewBox="0 0 20 20" className="w-5 h-5" fill="none">
+								<path d="M16 10H4.5M9 5l-5 5 5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
+							</svg>
+						</button>
+					) : (
+						<LogoMark className="w-7 h-7" />
+					)}
+					<p className="text-white font-bold text-xl leading-none tracking-[-0.02em]">TerraTrends</p>
+					<div className="ml-auto flex gap-0.5 p-0.5 rounded-md bg-black/15">
+						<button type="button" onClick={() => show("rankings")} className={tab(view === "rankings")}>
+							{hasResults ? "Rankings" : "Model"}
+						</button>
+						<button type="button" onClick={() => show("sectors")} className={tab(view === "sectors")}>
+							Sectors
+						</button>
+					</div>
+				</div>
+			</div>
+			<div className="flex-1 min-h-0 flex flex-col">
+				{view === "sectors" ? <SectorBrowser /> : <SidebarContent />}
 			</div>
 		</div>
 	);

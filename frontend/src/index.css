@@ -83,3 +83,19 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 .fade-up { animation: fade-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* ---- Phones ---- */
+@media (max-width: 767px) {
+  /* 16px stops iOS Safari zooming the page when a field is focused */
+  input, select, textarea { font-size: 16px !important; }
+
+  /* The bottom sheet covers the bottom-right corner: keep attribution visible under the search bar */
+  .leaflet-bottom.leaflet-right { top: 62px; bottom: auto; }
+  .leaflet-bottom.leaflet-right .leaflet-control-attribution {
+    border-radius: 0 0 0 var(--radius-md);
+    max-width: 42vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
