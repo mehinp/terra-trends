@@ -1,8 +1,12 @@
-from fastapi import FastAPI
-from .pipeline.score_engine import predict
+"""Web API: rank every U.S. county for a business (uvicorn terra_trends.api:app)."""
+
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from .paths import MERGED_DATA_PATH, STATIC_FORECASTS_PATH
+
+from .pipeline.score_engine import predict
 
 app = FastAPI()
 
@@ -20,19 +24,18 @@ class PredictionRequest(BaseModel):
     revenue: float
     employee_count: int
     founding_year: int
-    horizon: str
+    horizon: Literal["1y", "3y", "5y"]
 
 
 @app.post("/analysis/predict")
 def make_pred(request: PredictionRequest):
-    econ_data = MERGED_DATA_PATH
-    static_forecasts_path = STATIC_FORECASTS_PATH
-    return predict(
-        request.sector,
-        request.revenue,
-        request.employee_count,
-        request.founding_year,
-        econ_data,
-        static_forecasts_path,
-        request.horizon,
-    )
+    try:
+        return predict(
+            request.sector,
+            request.revenue,
+            request.employee_count,
+            request.founding_year,
+            request.horizon,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error

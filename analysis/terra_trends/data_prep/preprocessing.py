@@ -1,6 +1,7 @@
 """Prepare training features and samples without running model training."""
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 import warnings
 
@@ -10,8 +11,7 @@ import torch
 from torch.utils.data import Dataset
 from sklearn.preprocessing import StandardScaler
 
-from .geography import GA_NEIGHBORS
-from ..paths import MERGED_DATA_PATH
+from ..paths import NATIONAL_DATA_PATH, NEIGHBORS_PATH
 
 # Labels are ignored by the loss and metrics when no growth data exists.
 IGNORE_INDEX = -100
@@ -38,12 +38,12 @@ CLASS_GROWTH_RATES = {
     # 3-year compounded: -14% / +6% / +19% / +40%
 }
 
+# County-year inputs shared by every sector. BEA publishes these for every county;
+# unemployment and education shares are not available nationwide in bulk.
 MACRO_FEATURES = [
-    "Unemployment_Rate",
     "Per_Capita_Personal_Income",
     "Real_GDP",
     "Percent_Change_Real_GDP",
-    "Bachelor_Degree_or_Higher_Pct",
 ]
 
 SECTOR_COLS = [
@@ -389,10 +389,15 @@ def feature_tensor(arrays: FeatureArrays) -> np.ndarray:
     return np.concatenate(parts, axis=-1).astype(np.float32)
 
 
+def load_neighbors(path: str | Path = NEIGHBORS_PATH) -> dict[int, list[int]]:
+    """County FIPS -> adjacent county FIPS, from the national adjacency table."""
+    return {int(k): v for k, v in json.loads(Path(path).read_text()).items()}
+
+
 def prepare_data(
-    data_path: str | Path = MERGED_DATA_PATH,
+    data_path: str | Path = NATIONAL_DATA_PATH,
     n_classes: int = 4,
-    neighbors: dict[int, list[int]] = GA_NEIGHBORS,
+    neighbors: dict[int, list[int]] | None = None,
     train_end_year: int = TRAIN_END_YEAR,
     label_mode: str = "absolute",
     extra_county_features: pd.DataFrame | None = None,
@@ -407,6 +412,8 @@ def prepare_data(
     Extra county-year columns are appended to the macro inputs; extra
     county-sector-year columns become per-sector inputs.
     """
+    if neighbors is None:
+        neighbors = load_neighbors()
     if label_mode not in ("absolute", "relative"):
         raise ValueError("label_mode must be 'absolute' or 'relative'")
 

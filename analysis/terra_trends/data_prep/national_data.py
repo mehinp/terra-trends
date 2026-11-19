@@ -1,4 +1,4 @@
-"""Build a nationwide county-year training table in the Georgia schema.
+"""Build the nationwide county-year training table and county neighbor lists.
 
 Sources (downloaded by scripts/download_national_data.py):
   BEA CAGDP11  sector contributions to real GDP growth (the model's target and input)
@@ -8,8 +8,8 @@ Sources (downloaded by scripts/download_national_data.py):
   Census       county adjacency (includes neighbors across state lines)
 
 Not available nationwide from here: county unemployment (BLS blocks bulk
-downloads) and the county education share. The national model therefore uses
-NATIONAL_MACRO_FEATURES instead of the five Georgia macro features.
+downloads) and the county education share, so the model's macro inputs are
+preprocessing.MACRO_FEATURES (income, real GDP and its growth).
 
 BEA reports some places as combined areas (Virginia independent cities with
 their counties, Maui with Kalawao). QCEW, which is by Census county, is summed
@@ -19,6 +19,7 @@ split after the adjacency file, and three name-matching gaps (Watonwan MN,
 Oglala Lakota SD, Franklin VA).
 """
 
+import argparse
 import json
 from pathlib import Path
 import re
@@ -26,16 +27,37 @@ import re
 import numpy as np
 import pandas as pd
 
-from .preprocessing import SECTOR_COLS, SECTOR_TO_QCEW
-from ..paths import ANALYSIS_DIR
+from .preprocessing import SECTOR_COLS, SECTOR_TO_QCEW, load_neighbors
+from ..paths import NATIONAL_DATA_PATH, NATIONAL_DIR, NEIGHBORS_PATH
 
-NATIONAL_DIR = ANALYSIS_DIR / "data" / "external" / "national"
-NATIONAL_MACRO_FEATURES = [
-    "Per_Capita_Personal_Income",
-    "Real_GDP",
-    "Percent_Change_Real_GDP",
-]
+__all__ = ["build_national", "component_map", "load_neighbors", "neighbor_table"]
+
 YEARS = list(range(2002, 2025))
+
+# BEA sector -> QCEW NAICS code for the survival signals (government uses
+# ownership rows; durable and nondurable manufacturing share QCEW's 31-33).
+SECTOR_TO_NAICS = {
+    "Accommodation and food services": "72",
+    "Administrative and support and waste management and remediation services": "56",
+    "Agriculture, forestry, fishing and hunting": "11",
+    "Arts, entertainment, and recreation": "71",
+    "Construction": "23",
+    "Durable goods manufacturing": "31-33",
+    "Educational services": "61",
+    "Finance and insurance": "52",
+    "Government and government enterprises": None,
+    "Health care and social assistance": "62",
+    "Information": "51",
+    "Natural resources and mining": "21",
+    "Nondurable goods manufacturing": "31-33",
+    "Other services (except government and government enterprises)": "81",
+    "Professional and business services": "54",
+    "Real estate and rental and leasing": "53",
+    "Retail trade": "44-45",
+    "Transportation and warehousing": "48-49",
+    "Utilities": "22",
+    "Wholesale trade": "42",
+}
 
 # BEA sector-prefix -> QCEW 2-digit NAICS codes (government uses ownership rows)
 QCEW_SECTOR_CODES = {
@@ -220,8 +242,9 @@ def _qcew_growth(members: dict[int, list[int]]) -> pd.DataFrame:
 
 
 def build_national(out_dir: Path | None = None) -> Path:
-    """Write merged_national.csv and neighbors.json; return the CSV path."""
-    out_dir = out_dir or NATIONAL_DIR
+    """Write the county-year table and neighbor lists; return the table's path."""
+    data_path = out_dir / NATIONAL_DATA_PATH.name if out_dir else NATIONAL_DATA_PATH
+    neighbors_path = out_dir / NEIGHBORS_PATH.name if out_dir else NEIGHBORS_PATH
     gdp = _bea_table("CAGDP11")
     geo = gdp.drop_duplicates("GeoFIPS")[["GeoFIPS", "GeoName"]].copy()
     geo["GeoFIPS"] = geo["GeoFIPS"].astype(int)
@@ -259,29 +282,31 @@ def build_national(out_dir: Path | None = None) -> Path:
     growth = _qcew_growth(members).rename(columns={"GeoFIPS": "GeoID"})
     table = table.merge(growth, on=["GeoID", "Year"], how="left")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / "merged_national.csv"
-    table.sort_values(["County", "Year"]).to_csv(path, index=False)
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    table.sort_values(["County", "Year"]).to_csv(data_path, index=False)
     neighbors = neighbor_table(members)
-    (out_dir / "neighbors.json").write_text(
-        json.dumps({str(k): v for k, v in neighbors.items()})
-    )
+    neighbors_path.write_text(json.dumps({str(k): v for k, v in neighbors.items()}))
     unresolved = [k for k, v in members.items() if not v]
     print(
         f"{table['GeoID'].nunique()} areas, {len(table):,} rows; "
         f"{len(unresolved)} areas without Census members; "
         f"{sum(1 for v in neighbors.values() if not v)} without neighbors"
     )
-    return path
-
-
-def load_neighbors(path: str | Path | None = None) -> dict[int, list[int]]:
-    path = Path(path) if path else NATIONAL_DIR / "neighbors.json"
-    return {int(k): v for k, v in json.loads(path.read_text()).items()}
+    return data_path
 
 
 def main() -> None:
-    build_national()
+    parser = argparse.ArgumentParser(
+        description="Build the national county-year table and neighbor lists "
+        "from the files fetched by scripts/download_national_data.py"
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        help=f"Output directory (default: {NATIONAL_DIR})",
+    )
+    args = parser.parse_args()
+    build_national(args.out_dir)
 
 
 if __name__ == "__main__":
