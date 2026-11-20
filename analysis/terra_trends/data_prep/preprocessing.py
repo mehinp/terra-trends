@@ -7,8 +7,6 @@ import warnings
 
 import numpy as np
 import pandas as pd
-import torch
-from torch.utils.data import Dataset
 from sklearn.preprocessing import StandardScaler
 
 from ..paths import NATIONAL_DATA_PATH, NEIGHBORS_PATH
@@ -146,7 +144,6 @@ class TrainingData:
     label_arr: np.ndarray
     persistence_arr: np.ndarray
     qcew_arr: np.ndarray
-    class_weights: torch.Tensor
     input_size: int
 
 
@@ -192,6 +189,23 @@ def _window_mean(values: np.ndarray, offsets, min_periods=2) -> np.ndarray:
 def _classify(rates: np.ndarray, missing_value: int, bins=CLASS_BINS) -> np.ndarray:
     classes = np.searchsorted(bins[1:-1], rates).astype(np.int64)
     return np.where(np.isnan(rates), missing_value, classes)
+
+
+def label_arrays(
+    growth: np.ndarray, class_bins: list[float] = CLASS_BINS
+) -> tuple[np.ndarray, np.ndarray]:
+    """Class labels from a [county, year, sector] growth grid.
+
+    label: class of the mean growth over the target year and the following
+    years (IGNORE_INDEX where unknown). persistence: class of the trailing mean
+    ending at the year itself (-1 where unknown), the "same as lately" baseline.
+    Training and inference both call this, so they cannot disagree on labels.
+    """
+    forward = _window_mean(growth, range(LABEL_WINDOW))
+    trailing = _window_mean(growth, range(-(LABEL_WINDOW - 1), 1))
+    return _classify(forward, IGNORE_INDEX, class_bins), _classify(
+        trailing, -1, class_bins
+    )
 
 
 def fit_statistics(
@@ -471,7 +485,6 @@ def prepare_data(
             warnings.simplefilter("ignore", RuntimeWarning)
             growth = growth - np.nanmean(growth, axis=0, keepdims=True)
     forward = _window_mean(growth, range(LABEL_WINDOW))
-    trailing = _window_mean(growth, range(-(LABEL_WINDOW - 1), 1))
 
     # Last year any label depends on; used for training-only statistics.
     last_year = np.array(
@@ -484,20 +497,14 @@ def prepare_data(
         class_bins = [-np.inf, *cuts, np.inf]
     else:
         class_bins = list(CLASS_BINS)
-    label_arr = _classify(forward, IGNORE_INDEX, class_bins)
-    # Persistence baseline: class of the trailing 3-year average (-1 = unknown).
-    persistence_arr = _classify(trailing, -1, class_bins)
+    label_arr, persistence_arr = label_arrays(growth, class_bins)
 
-    # Class weights use only labels fully contained in the training years.
+    # The class mix uses only labels fully contained in the training years.
     train_labels = label_arr[:, last_year <= train_end_year, :].ravel()
     train_labels = train_labels[train_labels != IGNORE_INDEX]
     class_counts = np.bincount(train_labels, minlength=n_classes).astype(float)
     for label, count in zip(CLASS_LABELS, class_counts):
         print(f"  {label}: {int(count):,} ({count / class_counts.sum() * 100:.1f}%)")
-    frequency = np.maximum(class_counts, 1.0) / np.maximum(class_counts.sum(), 1.0)
-    class_weights = torch.tensor(1.0 / frequency, dtype=torch.float32)
-    class_weights = class_weights / class_weights.sum() * n_classes
-    print(f"Class weights: {class_weights.numpy().round(3)}")
 
     input_size = len(macro_features) + 5 + len(sector_extra_names)
     return TrainingData(
@@ -523,7 +530,6 @@ def prepare_data(
         label_arr=label_arr,
         persistence_arr=persistence_arr,
         qcew_arr=arrays.qcew_arr,
-        class_weights=class_weights,
         input_size=input_size,
     )
 
@@ -539,24 +545,6 @@ def get_neighbor_avg(data: TrainingData, ci, si, yi, n=None):
         if not data.imputed_arr[nci, yi, si]
     ]
     return float(np.mean(values)) if values else 0.0
-
-
-class TerraDataset(Dataset):
-    def __init__(self, samples):
-        self.samples = samples
-
-    def __len__(self):
-        return len(self.samples)
-
-    def __getitem__(self, idx):
-        ci, si, yi_start, x_seq, y_labels = self.samples[idx]
-        return (
-            torch.tensor(ci, dtype=torch.long),
-            torch.tensor(si, dtype=torch.long),
-            torch.tensor(yi_start, dtype=torch.long),
-            torch.tensor(x_seq, dtype=torch.float32),
-            torch.tensor(y_labels, dtype=torch.long),
-        )
 
 
 def split_for_window(last_label_year: int) -> str:
