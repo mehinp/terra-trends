@@ -12,8 +12,8 @@ venv
 *.pt
 *.pth
 rankings/
-lstm_eval.csv
-lstm_metrics.json
+boosted_eval.csv
+boosted_metrics.json
 
 # IDE
 .idea/
