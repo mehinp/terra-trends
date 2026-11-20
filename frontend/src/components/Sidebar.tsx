@@ -407,7 +407,7 @@ function InferenceForm() {
 				{[
 					["3,118", "counties"],
 					["20", "sectors"],
-					["LSTM", "+ survival"],
+					["Boosted", "+ survival"],
 				].map(([big, small]) => (
 					<div key={small}>
 						<p className="text-slate-900 font-semibold text-sm tabular">{big}</p>

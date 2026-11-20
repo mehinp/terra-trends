@@ -75,4 +75,5 @@ Numbers are from a research branch that is not part of this repo; ask if you wan
 
 ## Plan and status
 - Done: strict-split leak fix, BEA contribution panel and Kalman feature.
-- Next, in small PRs: features and rolling labels; boosted classifier and baselines in the evaluation code; confident-only answering; optional prediction sets; API contract and retiring the LSTM.
+- The LSTM has been replaced by the boosted classifier with cell history (see the README for its accuracy). Head to head on the same test cells, it scored 46.2% against 44.0% for the LSTM (3 seeds), and 43.8% for "each cell's most common past class".
+- Not done: confident-only answering in the app, prediction sets.
