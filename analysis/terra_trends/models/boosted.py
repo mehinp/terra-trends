@@ -84,7 +84,6 @@ def training_context(data: TrainingData) -> Context:
         macro_arr=data.macro_arr,
         qcew_arr=data.qcew_arr,
         winsorized=np.empty(0),
-        extra_arr=data.extra_arr,
     )
     return make_context(arrays, data.label_arr)
 
@@ -112,13 +111,6 @@ def window_inputs(
         [sector[:, None].astype(float), window.reshape(len(window), -1), history],
         axis=1,
     )
-
-
-def input_columns(n_features: int) -> list[str]:
-    names = ["sector"]
-    names += [f"window{t}_f{f}" for t in range(SEQ_LEN) for f in range(n_features)]
-    names += [f"history_p{k}" for k in range(N_CLASSES)]
-    return names + ["history_n", "long_run_growth"]
 
 
 @dataclass

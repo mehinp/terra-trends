@@ -1,9 +1,8 @@
 """Prepare training features and samples without running model training."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 from pathlib import Path
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -101,7 +100,6 @@ class Statistics:
     macro_scalers: dict[str, StandardScaler]
     sector_winsor_bounds: dict[str, tuple[float, float]]
     qcew_scalers: dict[tuple[str, int], StandardScaler]
-    sector_extra_scalers: dict[str, StandardScaler] = field(default_factory=dict)
 
 
 @dataclass
@@ -114,8 +112,6 @@ class FeatureArrays:
     macro_arr: np.ndarray  # [C, Y, M]
     qcew_arr: np.ndarray  # [C, Y, S, 2] employment and wage growth
     winsorized: np.ndarray  # [C, Y, S] clipped raw growth, NaN where missing
-    # [C, Y, S, K] optional per county-sector-year features (scaled, 0 if absent)
-    extra_arr: np.ndarray | None = None
 
 
 @dataclass
@@ -135,8 +131,6 @@ class TrainingData:
     qcew_scalers: dict[tuple[str, int], StandardScaler]
     macro_features: list[str]
     class_bins: list[float]
-    sector_extra_scalers: dict[str, StandardScaler]
-    extra_arr: np.ndarray | None
     sector_arr: np.ndarray
     imputed_arr: np.ndarray
     neighbor_arr: np.ndarray
@@ -212,8 +206,6 @@ def fit_statistics(
     df: pd.DataFrame,
     train_end_year: int = TRAIN_END_YEAR,
     macro_features: list[str] | None = None,
-    sector_extra: pd.DataFrame | None = None,
-    sector_extra_names: list[str] | None = None,
 ) -> Statistics:
     """Fit winsorization bounds and scalers using only the training years."""
     train = df[df["Year"] <= train_end_year]
@@ -238,11 +230,6 @@ def fit_statistics(
 
     macro_features = MACRO_FEATURES if macro_features is None else macro_features
     macro_scalers = {feat: fit(train[feat], feat) for feat in macro_features}
-    extra_scalers = {}
-    if sector_extra is not None:
-        extra_train = sector_extra[sector_extra["Year"] <= train_end_year]
-        for name in sector_extra_names or []:
-            extra_scalers[name] = fit(extra_train[name], name)
 
     qcew_scalers = {}
     for sector in SECTOR_COLS:
@@ -252,9 +239,7 @@ def fit_statistics(
         for feat_idx, kind in enumerate(("employment", "wage")):
             column = f"{prefix}_{kind}_growth_rate"
             qcew_scalers[(sector, feat_idx)] = fit(train[column], column)
-    return Statistics(
-        sector_scalers, macro_scalers, bounds, qcew_scalers, extra_scalers
-    )
+    return Statistics(sector_scalers, macro_scalers, bounds, qcew_scalers)
 
 
 def neighbor_indices(
@@ -262,15 +247,12 @@ def neighbor_indices(
     county2fips: dict[str, int],
     fips2ci: dict[int, int],
     neighbors: dict[int, list[int]],
-    n: int | None = None,
 ) -> list[int]:
-    """Indices of adjacent counties present in the data (all unless n is set)."""
+    """Indices of adjacent counties present in the data."""
     fips = county2fips.get(county)
     if not fips:
         return []
     adjacent = neighbors.get(fips, [])
-    if n is not None:
-        adjacent = adjacent[:n]
     return [fips2ci[f] for f in adjacent if f in fips2ci]
 
 
@@ -281,8 +263,6 @@ def build_feature_arrays(
     county2fips: dict[str, int],
     neighbors: dict[int, list[int]],
     stats: Statistics,
-    n_neighbors: int | None = None,
-    sector_extra: pd.DataFrame | None = None,
 ) -> FeatureArrays:
     """Build model inputs; shared by training and checkpoint inference.
 
@@ -333,23 +313,14 @@ def build_feature_arrays(
     neighbor_arr = np.zeros_like(sector_arr)
     observed = ~missing
     for county, ci in county_index.items():
-        adjacent = neighbor_indices(
-            county, county2fips, fips2ci, neighbors, n_neighbors
-        )
+        adjacent = neighbor_indices(county, county2fips, fips2ci, neighbors)
         if not adjacent:
             continue
         counts = observed[adjacent].sum(axis=0)
         totals = (sector_arr[adjacent] * observed[adjacent]).sum(axis=0)
         neighbor_arr[ci] = np.where(counts > 0, totals / np.maximum(counts, 1), 0.0)
 
-    extra_arr = None
-    if sector_extra is not None and stats.sector_extra_scalers:
-        extra_arr = _build_sector_extras(
-            sector_extra, counties, years, stats.sector_extra_scalers
-        )
-
     return FeatureArrays(
-        extra_arr=extra_arr,
         sector_arr=sector_arr.astype(np.float32),
         imputed_arr=missing.astype(np.float32),
         neighbor_arr=neighbor_arr.astype(np.float32),
@@ -357,27 +328,6 @@ def build_feature_arrays(
         qcew_arr=qcew_arr.astype(np.float32),
         winsorized=winsorized,
     )
-
-
-def _build_sector_extras(
-    sector_extra: pd.DataFrame,
-    counties: list[str],
-    years: list[int],
-    scalers: dict[str, StandardScaler],
-) -> np.ndarray:
-    """Scale per county-sector-year features onto the full [C, Y, S, K] grid."""
-    index = pd.MultiIndex.from_product([counties, SECTOR_COLS])
-    channels = []
-    for name, scaler in scalers.items():
-        wide = sector_extra.pivot_table(
-            index=["County", "Sector"], columns="Year", values=name, aggfunc="first"
-        )
-        grid = wide.reindex(index=index, columns=years).to_numpy(dtype=float)
-        grid = grid.reshape(len(counties), len(SECTOR_COLS), len(years))
-        grid = np.transpose(grid, (0, 2, 1))  # [C, Y, S]
-        mean, scale = _moments(scaler)
-        channels.append(np.nan_to_num((_ffill_years(grid) - mean) / scale))
-    return np.stack(channels, axis=-1).astype(np.float32)
 
 
 def feature_tensor(arrays: FeatureArrays) -> np.ndarray:
@@ -398,8 +348,6 @@ def feature_tensor(arrays: FeatureArrays) -> np.ndarray:
         arrays.imputed_arr[..., None],
         arrays.qcew_arr,
     ]
-    if arrays.extra_arr is not None:
-        parts.append(arrays.extra_arr)
     return np.concatenate(parts, axis=-1).astype(np.float32)
 
 
@@ -413,40 +361,15 @@ def prepare_data(
     n_classes: int = 4,
     neighbors: dict[int, list[int]] | None = None,
     train_end_year: int = TRAIN_END_YEAR,
-    label_mode: str = "absolute",
-    extra_county_features: pd.DataFrame | None = None,
-    extra_sector_features: pd.DataFrame | None = None,
     macro_features: list[str] | None = None,
 ) -> TrainingData:
-    """Load the training data, fitting every statistic on training years only.
-
-    label_mode "absolute" bins each series' own forward growth. "relative"
-    subtracts the cross-county mean growth of the same sector and year first, so
-    shocks that hit every county at once (COVID, 2008) drop out of the labels.
-    Extra county-year columns are appended to the macro inputs; extra
-    county-sector-year columns become per-sector inputs.
-    """
+    """Load the training data, fitting every statistic on training years only."""
     if neighbors is None:
         neighbors = load_neighbors()
-    if label_mode not in ("absolute", "relative"):
-        raise ValueError("label_mode must be 'absolute' or 'relative'")
 
     print("\nLoading data...")
     df = pd.read_csv(data_path)
     macro_features = list(MACRO_FEATURES if macro_features is None else macro_features)
-    if extra_county_features is not None:
-        added = [
-            c for c in extra_county_features.columns if c not in ("County", "Year")
-        ]
-        df = df.merge(extra_county_features, on=["County", "Year"], how="left")
-        macro_features += added
-    sector_extra_names = []
-    if extra_sector_features is not None:
-        sector_extra_names = [
-            c
-            for c in extra_sector_features.columns
-            if c not in ("County", "Year", "Sector")
-        ]
 
     counties = sorted(df["County"].unique())
     county2idx = {c: i for i, c in enumerate(counties)}
@@ -457,14 +380,10 @@ def prepare_data(
     years = sorted(int(y) for y in df["Year"].unique())
     year2idx = {y: i for i, y in enumerate(years)}
     print(f"✓ {len(counties)} counties, {len(SECTOR_COLS)} sectors, {len(years)} years")
-    print(
-        f"  {len(macro_features)} county-year inputs, {len(sector_extra_names)} sector extras"
-    )
+    print(f"  {len(macro_features)} county-year inputs")
 
     print(f"Fitting winsor bounds and scalers on years <= {train_end_year}...")
-    stats = fit_statistics(
-        df, train_end_year, macro_features, extra_sector_features, sector_extra_names
-    )
+    stats = fit_statistics(df, train_end_year, macro_features)
 
     print("Building features...")
     arrays = build_feature_arrays(
@@ -474,29 +393,17 @@ def prepare_data(
         county2fips,
         neighbors,
         stats,
-        sector_extra=extra_sector_features,
     )
 
     # Labels: mean growth over the target year and the following years, so they
     # never reuse growth values from the input window. Missing -> ignored.
     growth = arrays.winsorized
-    if label_mode == "relative":
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            growth = growth - np.nanmean(growth, axis=0, keepdims=True)
-    forward = _window_mean(growth, range(LABEL_WINDOW))
 
     # Last year any label depends on; used for training-only statistics.
     last_year = np.array(
         [years[min(i + LABEL_WINDOW - 1, len(years) - 1)] for i in range(len(years))]
     )
-    train_forward = forward[:, last_year <= train_end_year, :]
-    if label_mode == "relative":
-        # Quartile cut points from training labels keep the classes balanced.
-        cuts = np.nanquantile(train_forward, [0.25, 0.5, 0.75]).tolist()
-        class_bins = [-np.inf, *cuts, np.inf]
-    else:
-        class_bins = list(CLASS_BINS)
+    class_bins = list(CLASS_BINS)
     label_arr, persistence_arr = label_arrays(growth, class_bins)
 
     # The class mix uses only labels fully contained in the training years.
@@ -506,7 +413,7 @@ def prepare_data(
     for label, count in zip(CLASS_LABELS, class_counts):
         print(f"  {label}: {int(count):,} ({count / class_counts.sum() * 100:.1f}%)")
 
-    input_size = len(macro_features) + 5 + len(sector_extra_names)
+    input_size = len(macro_features) + 5
     return TrainingData(
         counties=counties,
         years=years,
@@ -521,8 +428,6 @@ def prepare_data(
         qcew_scalers=stats.qcew_scalers,
         macro_features=macro_features,
         class_bins=class_bins,
-        sector_extra_scalers=stats.sector_extra_scalers,
-        extra_arr=arrays.extra_arr,
         sector_arr=arrays.sector_arr,
         imputed_arr=arrays.imputed_arr,
         neighbor_arr=arrays.neighbor_arr,
@@ -532,19 +437,6 @@ def prepare_data(
         qcew_arr=arrays.qcew_arr,
         input_size=input_size,
     )
-
-
-def get_neighbor_avg(data: TrainingData, ci, si, yi, n=None):
-    """Mean scaled value of adjacent counties that reported (all unless n)."""
-    adjacent = neighbor_indices(
-        data.counties[ci], data.county2fips, data.fips2ci, data.neighbors, n
-    )
-    values = [
-        data.sector_arr[nci, yi, si]
-        for nci in adjacent
-        if not data.imputed_arr[nci, yi, si]
-    ]
-    return float(np.mean(values)) if values else 0.0
 
 
 def split_for_window(last_label_year: int) -> str:
@@ -573,7 +465,6 @@ def build_samples(data: TrainingData, split="train", seq_len=10, forecast_horizo
             macro_arr=data.macro_arr,
             qcew_arr=data.qcew_arr,
             winsorized=np.empty(0),
-            extra_arr=data.extra_arr,
         )
     )
 

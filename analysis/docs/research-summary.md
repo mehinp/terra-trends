@@ -19,7 +19,7 @@ Numbers are from a research branch that is not part of this repo; ask if you wan
 ## What we tried and what happened
 ### Data pipeline
 - Found that the original preprocessing leaked test-year information into training, then fixed it (merged). A leak test now shows 0% change when future years are altered.
-- Added the BEA county-sector panel and a causal Kalman smoothing feature (merged).
+- Built a BEA county-sector panel, a causal Kalman smoothing feature, per-cell features and a rolling-origin backtest (merged, later removed because the shipped model does not use them; they are in git history as PRs #12, #14 and #17).
 
 ### Predicting the numbers instead of buckets
 - Tried LSTM, GRU, MLP, transformer, conv nets, gradient boosting, ExtraTrees, a shock-aware two-stage model, a graph network and a Kalman forecast.
@@ -74,6 +74,6 @@ Numbers are from a research branch that is not part of this repo; ask if you wan
 - Some evidence is Georgia-only; Georgia has fewer counties than the full US.
 
 ## Plan and status
-- Done: strict-split leak fix, BEA contribution panel and Kalman feature.
+- Done: strict-split leak fix. The BEA panel, Kalman feature, cell features and backtest were built and later removed (see above).
 - The LSTM has been replaced by the boosted classifier with cell history (see the README for its accuracy). Head to head on the same test cells, it scored 46.2% against 44.0% for the LSTM (3 seeds), and 43.8% for "each cell's most common past class".
 - Not done: confident-only answering in the app, prediction sets.

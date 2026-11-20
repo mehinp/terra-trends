@@ -22,7 +22,6 @@ from terra_trends.models.boosted import (
     SEQ_LEN,
     BoostedModel,
     fit,
-    input_columns,
     make_context,
     training_context,
     window_inputs,
@@ -38,7 +37,6 @@ def arrays_from(data):
         macro_arr=data.macro_arr.copy(),
         qcew_arr=data.qcew_arr.copy(),
         winsorized=np.empty(0),
-        extra_arr=data.extra_arr,
     )
 
 
@@ -64,7 +62,9 @@ class InputTests(unittest.TestCase):
 
     def test_row_layout_matches_the_column_names(self):
         rows = self.rows(self.context, 0, 3, 10)
-        self.assertEqual(rows.shape, (1, len(input_columns(self.n_features))))
+        self.assertEqual(
+            rows.shape, (1, 1 + SEQ_LEN * self.n_features + HISTORY_COLUMNS)
+        )
         self.assertEqual(rows[0, 0], 3)  # the sector id comes first
         window = rows[0, 1 : 1 + SEQ_LEN * self.n_features].reshape(SEQ_LEN, -1)
         np.testing.assert_array_equal(

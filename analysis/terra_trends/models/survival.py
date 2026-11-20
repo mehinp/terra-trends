@@ -21,14 +21,6 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
-SIGNAL_COLUMNS = [
-    "emp_trend_3yr",
-    "wage_ratio",
-    "pci_ratio",
-    "saturation_ratio",
-    "emp_volatility",
-]
-
 # -------------------------------------------------------------------
 # BLS BED National Survival Rates (unchanged from v1)
 # P(firm alive at year X | founded at year 0)

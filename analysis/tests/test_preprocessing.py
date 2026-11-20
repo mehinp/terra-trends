@@ -19,7 +19,6 @@ from terra_trends.data_prep.preprocessing import (
     SECTOR_TO_QCEW,
     _moments,
     build_samples,
-    get_neighbor_avg,
     label_arrays,
     prepare_data,
 )
@@ -183,60 +182,14 @@ class PreprocessingTests(unittest.TestCase):
         # County 1's only neighbor in the data is county 0, which is missing
         # sector 0 in 2011, so there is nothing to average.
         self.assertEqual(data.neighbor_arr[1, year_index, 0], 0.0)
-        self.assertEqual(get_neighbor_avg(data, 1, 0, year_index), 0.0)
         self.assertEqual(
             data.neighbor_arr[1, year_index, 1], data.sector_arr[0, year_index, 1]
         )
-        self.assertEqual(get_neighbor_avg(data, 0, 1, year_index, n=0), 0)
         # Neighbors are not truncated to the first three.
         neighbors = {13001: [13005, 99991, 99992, 99993, 99994]}
         with contextlib.redirect_stdout(io.StringIO()):
             other = prepare(self.path, neighbors=neighbors)
         self.assertEqual(other.neighbor_arr[0, 3, 1], other.sector_arr[1, 3, 1])
-
-    def test_extra_county_and_sector_features_extend_the_inputs(self):
-        county_extra = self.frame[["County", "Year"]].assign(
-            shock=np.where(self.frame["Year"] == 2020, -5.0, 1.0)
-        )
-        sector_extra = (
-            self.frame[["County", "Year"]]
-            .assign(Sector=SECTOR_COLS[0], entry_rate=2.0)
-            .iloc[:-1]
-        )
-        with contextlib.redirect_stdout(io.StringIO()):
-            data = prepare(
-                self.path,
-                extra_county_features=county_extra,
-                extra_sector_features=sector_extra,
-            )
-        self.assertEqual(data.macro_features[-1], "shock")
-        self.assertEqual(data.macro_arr.shape[-1], len(MACRO_FEATURES) + 1)
-        self.assertEqual(data.input_size, len(MACRO_FEATURES) + 5 + 1 + 1)
-        assert data.extra_arr is not None
-        self.assertEqual(data.extra_arr.shape, (2, 19, len(SECTOR_COLS), 1))
-        # Sectors without the extra feature get the training mean (0 scaled).
-        self.assertTrue((data.extra_arr[:, :, 1:, :] == 0).all())
-        samples = build_samples(data, "train", seq_len=SEQ_LEN)
-        self.assertEqual(samples[0][3].shape, (SEQ_LEN, data.input_size))
-
-    def test_relative_label_mode_uses_training_quartile_bins(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            relative = prepare(self.path, label_mode="relative")
-        bins = relative.class_bins
-        self.assertEqual(len(bins), 5)
-        self.assertEqual((bins[0], bins[-1]), (-np.inf, np.inf))
-        self.assertEqual(bins, sorted(bins))
-        self.assertNotEqual(bins, list(CLASS_BINS))
-        # Within a sector and year the cross-county mean is removed, so two
-        # counties always sit on opposite sides of it.
-        valid = (relative.label_arr[0] != IGNORE_INDEX) & (
-            relative.label_arr[1] != IGNORE_INDEX
-        )
-        self.assertTrue(
-            (relative.label_arr[0][valid] != relative.label_arr[1][valid]).mean() > 0.5
-        )
-        with self.assertRaisesRegex(ValueError, "label_mode"):
-            prepare(self.path, label_mode="bogus")
 
     def test_label_arrays_match_the_prepared_labels(self):
         growth = np.full((1, 8, 1), np.nan)

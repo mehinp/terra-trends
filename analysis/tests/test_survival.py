@@ -3,9 +3,10 @@
 import math
 import unittest
 
-from terra_trends.models.survival import SIGNAL_COLUMNS, survival_probability
+from terra_trends.models.survival import survival_probability
+from terra_trends.pipeline.national_bundle import SIGNAL_FIELDS
 
-NEUTRAL = {name: math.nan for name in SIGNAL_COLUMNS}
+NEUTRAL = {name: math.nan for name in SIGNAL_FIELDS}
 
 
 class SurvivalTests(unittest.TestCase):
