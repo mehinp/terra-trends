@@ -1,11 +1,11 @@
-"""Checkpoint inference for the bundle builder.
+"""Model inference for the bundle builder.
 
-_load reads a checkpoint written by terra-trends-train, _features_for rebuilds
-the exact training features for every county and year, and summarize_forecasts
-turns the model's class probabilities into 1y/3y/5y growth figures:
+load_model reads the file written by terra-trends-train, forecast_probabilities rebuilds the exact
+training inputs for every county and sector at the latest year and returns the model's class
+probabilities, and summarize_forecasts turns them into 1y/3y/5y growth figures:
 
   - Class growth rates are nominal annual business revenue growth per class
-    (saved in the checkpoint).
+    (saved with the model).
   - Revenue scoring merges moderate and strong into one "growing" signal, since
     the boundary between them is unreliable:
     revenue_score = p_growing + 0.2 * p_flat.
@@ -13,73 +13,49 @@ turns the model's class probabilities into 1y/3y/5y growth figures:
     so single-establishment noise does not produce extreme scores.
 """
 
-import torch
 from pathlib import Path
 from typing import Any
-from ..models.model import TerraLSTM
-from ..paths import MODEL_FILENAME
-from ..data_prep.preprocessing import Statistics, build_feature_arrays, feature_tensor
+
 import numpy as np
 import pandas as pd
-import warnings
 
-warnings.filterwarnings("ignore")
-
-_pkg: dict[str, Any] | None = None
-_model: TerraLSTM | None = None
-_model_path: Path | None = None
+from ..data_prep.preprocessing import build_feature_arrays, label_arrays
+from ..models.boosted import SEQ_LEN, load_package, make_context, window_inputs
+from ..paths import MODEL_FILENAME
 
 
-def _load(
-    model_path: str | Path = MODEL_FILENAME,
-) -> tuple[TerraLSTM, dict[str, Any]]:
-    global _pkg, _model, _model_path
-    path = Path(model_path).resolve()
-    if _model is not None and _pkg is not None and _model_path == path:
-        return _model, _pkg
-
-    pkg = torch.load(path, map_location="cpu", weights_only=False)
-    cfg = pkg["config"]
-
-    m = TerraLSTM(cfg)
-    m.load_state_dict(pkg["model_state"])
-    m.eval()
-
-    _pkg = pkg
-    _model = m
-    _model_path = path
-    return m, pkg
+def load_model(model_path: str | Path = MODEL_FILENAME) -> dict[str, Any]:
+    """The model package written by terra-trends-train (see models.boosted.save_package)."""
+    return load_package(model_path)
 
 
-_feature_cache: dict[str, Any] = {}
+def forecast_probabilities(df: pd.DataFrame, package: dict[str, Any]) -> np.ndarray:
+    """Class probabilities [counties * sectors, steps, 4] for forecasts made after the last year in df.
 
-
-def _features_for(df: pd.DataFrame, pkg: dict[str, Any]):
-    """Feature arrays for every checkpoint county and every year in df.
-
-    Built with the same code path as training, so scaling, winsorization,
-    forward-fill imputation, imputed flags and neighbor averages match. The
-    result is cached per (frame, checkpoint) because it covers all counties.
+    Series are ordered county-major (county 0's sectors, then county 1's, ...), counties in the
+    model's county order. Inputs are built with the scalers fitted at training time and the same
+    functions training uses, so a re-downloaded or revised table cannot silently shift them.
     """
-    key = (id(df), id(pkg), len(df))
-    if _feature_cache.get("key") == key:
-        return _feature_cache["value"]
-
-    county2idx = pkg["county2idx"]
+    county2idx = package["county2idx"]
     counties = sorted(county2idx, key=county2idx.__getitem__)
     years = sorted(int(y) for y in df["Year"].unique())
-    stats = Statistics(
-        sector_scalers=pkg["sector_scalers"],
-        macro_scalers=pkg["macro_scalers"],
-        sector_winsor_bounds=pkg.get("sector_winsor_bounds", {}),
-        qcew_scalers=pkg.get("qcew_scalers", {}),
-    )
+    if len(years) < SEQ_LEN:
+        raise ValueError(f"need at least {SEQ_LEN} years of data, got {len(years)}")
     arrays = build_feature_arrays(
-        df, counties, years, pkg["county2fips"], pkg["neighbors"], stats
+        df,
+        counties,
+        years,
+        package["county2fips"],
+        package["neighbors"],
+        package["statistics"],
     )
-    value = (feature_tensor(arrays), years)
-    _feature_cache.update(key=key, value=value)
-    return value
+    label_arr, _ = label_arrays(arrays.winsorized, package["class_bins"])
+    context = make_context(arrays, label_arr)
+    n_counties, n_sectors = label_arr.shape[0], label_arr.shape[2]
+    county = np.repeat(np.arange(n_counties), n_sectors)
+    sector = np.tile(np.arange(n_sectors), n_counties)
+    start = np.full(len(county), len(years) - SEQ_LEN)
+    return package["model"].predict_proba(window_inputs(context, county, sector, start))
 
 
 HORIZON_YEARS = {"1y": 1, "3y": 3, "5y": 5}
