@@ -105,10 +105,9 @@ analysis/
   terra_trends/               Reusable Python modules and command entry points
     api.py                    Web API (uvicorn terra_trends.api:app)
     paths.py                  Where the national data, model and bundle live
-    data_prep/                National table, preprocessing, BEA panel, place search
-    models/                   Model code (boosted classifier, survival model, Kalman filter)
+    data_prep/                National table, preprocessing, place search
+    models/                   Model code (boosted classifier, survival model)
     pipeline/                 Training, forecasting, bundle building and scoring
-    evaluation/               Rolling labels and the leak-free backtest
   scripts/                    download_national_data.py
   tests/                      Regression tests
   data/bundle/                Forecasts and survival signals for every county
