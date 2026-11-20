@@ -253,8 +253,7 @@ def train_model(
 ) -> TrainResult:
     """Train and evaluate without writing files.
 
-    data_options (label_mode, extra_county_features, extra_sector_features) go to
-    prepare_data, so experiments can switch feature sets and label definitions.
+    data_options (neighbors, macro_features) go to prepare_data.
     """
     settings = {**BOOSTING, **(boosting or {})}
     data = prepare_data(data_path, n_classes=N_CLASSES, **data_options)
@@ -356,7 +355,6 @@ def train(
                 macro_scalers=data.macro_scalers,
                 sector_winsor_bounds=data.sector_winsor_bounds,
                 qcew_scalers=data.qcew_scalers,
-                sector_extra_scalers=data.sector_extra_scalers,
             ),
             "sector_cols": SECTOR_COLS,
             "macro_features": data.macro_features,
