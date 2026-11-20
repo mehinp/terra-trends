@@ -65,7 +65,8 @@ islands and renamed Alaska areas have no neighbors (see
 uv run --locked python scripts/download_national_data.py
 # 2. Build the county-year table and neighbor lists
 uv run --locked terra-trends-build-data
-# 3. Train the LSTM (writes lstm_model.pt, lstm_eval.csv, lstm_metrics.json)
+# 3. Train the boosted classifier (writes boosted_model.pkl, boosted_eval.csv,
+#    boosted_metrics.json; about a minute)
 uv run --locked terra-trends-train
 # 4. Rebuild the bundle the website and API read (data/bundle/)
 uv run --locked terra-trends-build-bundle
@@ -74,15 +75,25 @@ uv run --locked terra-trends-build-bundle
 Steps 1-3 write only git-ignored files. Commit `data/bundle/` after step 4.
 
 Training fits every scaler and bound on years up to 2018, validates on labels
-ending 2019-2020 and tests on later ones, for up to 150 epochs. The model uses
-three county inputs that BEA publishes for every county (per-capita income,
-real GDP and its growth); county unemployment and education shares are not
-available nationwide in bulk. Use `--help` to see the options (data, output
-directory, epochs, model size). Importing the training module performs no
-preprocessing, training, or artifact writes.
+ending 2019-2020 and tests on later ones. One gradient-boosted classifier per
+forecast step (1, 2 and 3 years ahead) reads the sector, the last six years of
+model inputs, and each county-sector's own history of past growth classes. The
+inputs include three county series that BEA publishes for every county
+(per-capita income, real GDP and its growth); county unemployment and education
+shares are not available nationwide in bulk. Use `--help` to see the options
+(data, output directory, seed, boosting settings). Importing the training module
+performs no preprocessing, training, or artifact writes.
 
-Training uses CUDA when available, then Apple MPS, then CPU. Set
-`TERRA_DEVICE=cpu` (or `cuda`/`mps`) to override the automatic choice.
+`boosted_model.pkl` is a pickle: only load files your own training run wrote.
+
+**How accurate is it?** On the held-out test windows (labels ending after 2020),
+the four-bucket accuracy is about 46%. For comparison, the "same as lately"
+baseline scores 39% and "each cell's most common past class" scores 44%, so the
+gain over a cell's own history is about 2 points. The 20% most confident
+predictions are right about 73% of the time. These numbers assume the inputs are
+available as soon as a year ends; with BEA's real publication delay (about two
+years for county GDP) accuracy is about half a point lower. The training command
+prints all of these, and `boosted_metrics.json` records them.
 
 ### Package and commands
 
@@ -95,7 +106,7 @@ analysis/
     api.py                    Web API (uvicorn terra_trends.api:app)
     paths.py                  Where the national data, model and bundle live
     data_prep/                National table, preprocessing, BEA panel, place search
-    models/                   Model code (LSTM, survival model, Kalman filter)
+    models/                   Model code (boosted classifier, survival model, Kalman filter)
     pipeline/                 Training, forecasting, bundle building and scoring
     evaluation/               Rolling labels and the leak-free backtest
   scripts/                    download_national_data.py
@@ -126,9 +137,7 @@ uv run --locked python -m unittest discover -s tests -v
 ```
 
 GitHub Actions runs these regression tests on Python 3.12 alongside the lint and
-format checks. The test job uses a macOS runner and the existing lockfile to
-avoid downloading Linux CUDA dependencies. CUDA tests are skipped when CUDA
-is unavailable.
+format checks. The test job installs from the lockfile on an Ubuntu runner.
 
 ### Python formatting and linting
 

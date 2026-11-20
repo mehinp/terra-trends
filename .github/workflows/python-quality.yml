@@ -33,8 +33,7 @@ jobs:
 
   python-tests:
     name: Python regression tests
-    # The locked macOS PyTorch wheel avoids Linux CUDA dependencies.
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:

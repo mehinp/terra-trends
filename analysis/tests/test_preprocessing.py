@@ -8,7 +8,6 @@ import unittest
 
 import numpy as np
 import pandas as pd
-import torch
 
 from terra_trends.data_prep.preprocessing import (
     CLASS_BINS,
@@ -18,10 +17,10 @@ from terra_trends.data_prep.preprocessing import (
     VAL_END_YEAR,
     SECTOR_COLS,
     SECTOR_TO_QCEW,
-    TerraDataset,
     _moments,
     build_samples,
     get_neighbor_avg,
+    label_arrays,
     prepare_data,
 )
 
@@ -81,8 +80,6 @@ class PreprocessingTests(unittest.TestCase):
         self.assertEqual(data.sector_arr.dtype, np.float32)
         self.assertEqual(data.label_arr.dtype, np.int64)
         self.assertTrue(np.isfinite(data.sector_arr).all())
-        self.assertTrue(torch.isfinite(data.class_weights).all())
-        self.assertAlmostEqual(data.class_weights.sum().item(), 4.0)
         self.assertEqual(data.input_size, len(MACRO_FEATURES) + 5)
         agriculture_index = SECTOR_COLS.index(
             "Agriculture, forestry, fishing and hunting"
@@ -241,15 +238,20 @@ class PreprocessingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "label_mode"):
             prepare(self.path, label_mode="bogus")
 
-    def test_dataset_returns_training_tensor_types(self):
-        samples = build_samples(self.data, "train", seq_len=SEQ_LEN)
-        dataset = TerraDataset(samples)
-        self.assertEqual(len(dataset), len(samples))
-        county, sector, year, features, labels = dataset[0]
-        for index in (county, sector, year, labels):
-            self.assertEqual(index.dtype, torch.long)
-        self.assertEqual(features.dtype, torch.float32)
-        self.assertEqual(features.shape, (SEQ_LEN, self.data.input_size))
+    def test_label_arrays_match_the_prepared_labels(self):
+        growth = np.full((1, 8, 1), np.nan)
+        growth[0, :, 0] = [0.0, 0.1, 0.3, -0.2, 0.0, 0.0, 0.5, np.nan]
+        label, persistence = label_arrays(growth, CLASS_BINS)
+        # forward mean from year 0: (0.0 + 0.1 + 0.3) / 3 = 0.133 -> moderate
+        self.assertEqual(label[0, 0, 0], 2)
+        # a window needs two observed years: year 6 sees 0.5 and then nothing observed twice
+        self.assertEqual(label[0, 7, 0], IGNORE_INDEX)
+        # persistence is the trailing mean ending at the year itself: year 2 = (0.0 + 0.1 + 0.3) / 3
+        self.assertEqual(persistence[0, 2, 0], 2)
+        self.assertEqual(persistence[0, 0, 0], -1)  # fewer than two observed years
+        # prepare_data uses the same function
+        rebuilt, _ = label_arrays(self.data.sector_arr * 0 + np.nan, CLASS_BINS)
+        self.assertTrue((rebuilt == IGNORE_INDEX).all())
 
     def test_separate_preparations_do_not_share_arrays_or_scalers(self):
         path = Path(self.directory.name) / "one_county.csv"

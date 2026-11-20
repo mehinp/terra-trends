@@ -5,7 +5,7 @@ it needs is precomputed here and written to analysis/data/bundle:
 
   counties.json   areas (BEA geography with member Census counties), sector and
                   horizon names, field names, and recent GDP growth per area
-  forecasts.bin   float32 [area][sector][horizon][field]  (LSTM forecasts)
+  forecasts.bin   float32 [area][sector][horizon][field]  (model forecasts)
   signals.bin     float32 [area][sector][signal]          (survival-model inputs)
   counties-10m.json  county boundaries (TopoJSON) copied from the download
 
@@ -20,9 +20,13 @@ import shutil
 
 import numpy as np
 import pandas as pd
-import torch
 
-from .forecasting import HORIZON_YEARS, _features_for, _load, summarize_forecasts
+from .forecasting import (
+    HORIZON_YEARS,
+    forecast_probabilities,
+    load_model,
+    summarize_forecasts,
+)
 from ..data_prep.national_data import (
     SECTOR_TO_NAICS,
     _census_counties,
@@ -59,29 +63,16 @@ def _state(name: str) -> str:
 
 
 def _forecast_array(df: pd.DataFrame, checkpoint: Path, areas: pd.DataFrame):
-    """LSTM forecasts for every area and sector: [area, sector, horizon, field]."""
-    model, pkg = _load(checkpoint)
-    features, years = _features_for(df, pkg)
+    """Model forecasts for every area and sector: [area, sector, horizon, field]."""
+    pkg = load_model(checkpoint)
+    years = sorted(int(y) for y in df["Year"].unique())
     window = pkg["config"]["seq_len"]
     county2idx, sector2idx = pkg["county2idx"], pkg["sector2idx"]
-    n_series = features.shape[0] * features.shape[2]
-    ci = np.repeat(np.arange(features.shape[0]), features.shape[2])
-    si = np.tile(np.arange(features.shape[2]), features.shape[0])
-    x = features[ci, -window:, si, :]  # [N, window, F]
-
-    probs = []
-    with torch.no_grad():
-        for start in range(0, n_series, 8192):
-            sl = slice(start, start + 8192)
-            batch = torch.tensor(x[sl], dtype=torch.float32)
-            logits = model(
-                torch.tensor(ci[sl]),
-                torch.tensor(si[sl]),
-                torch.zeros(len(batch), dtype=torch.long),
-                batch,
-            )
-            probs.append(torch.softmax(logits, dim=-1).numpy())
-    probs = np.concatenate(probs)
+    n_sectors = len(sector2idx)
+    n_series = len(county2idx) * n_sectors
+    ci = np.repeat(np.arange(len(county2idx)), n_sectors)
+    probs = forecast_probabilities(df, pkg)
+    assert len(probs) == n_series
 
     recent = df[df["Year"] > years[-1] - window]
     pop = df.sort_values("Year").groupby("County")["TOT_POP"].last()
@@ -113,7 +104,7 @@ def _forecast_array(df: pd.DataFrame, checkpoint: Path, areas: pd.DataFrame):
         if a is None:
             continue
         for sector, s in sector2idx.items():
-            n = c * features.shape[2] + s
+            n = c * n_sectors + s
             if not enough[c, s]:
                 continue
             for h, label in enumerate(horizons):

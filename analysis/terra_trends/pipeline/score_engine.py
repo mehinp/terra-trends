@@ -1,6 +1,6 @@
 """Rank every U.S. county for a business profile from the precomputed bundle.
 
-The bundle (terra-trends-build-bundle) holds LSTM growth forecasts and survival
+The bundle (terra-trends-build-bundle) holds growth forecasts and survival
 signals for every county, sector and horizon. A county's expected value is
 
     compound growth multiplier x survival probability
